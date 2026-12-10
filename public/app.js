@@ -29,6 +29,17 @@
     return el;
   }
 
+  function append(el, ...nodes) {
+    (function add(list) {
+      for (const c of list) {
+        if (c === null || c === undefined || c === false) continue;
+        if (Array.isArray(c)) add(c);
+        else el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+      }
+    })(nodes);
+    return el;
+  }
+
   /* Line icons (lucide, 24 grid, 1.5 stroke). One set, takes the colour of its text. */
   const ICONS = {
     plus: 'M5 12h14M12 5v14', x: 'M18 6 6 18M6 6l12 12', check: 'M20 6 9 17l-5-5', play: 'M6 4l14 8-14 8z',
@@ -47,6 +58,9 @@
     calendar: 'M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 10h18',
     cart: 'M9 21a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM20 21a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM2 3h2l2.7 12.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6L22 7H5.1',
     sliders: 'M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4',
+    copy: 'M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+    trash: 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6',
+    more: 'M12 12h.01M19 12h.01M5 12h.01',
   };
   function icon(name, size) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -107,10 +121,10 @@
   }
 
   async function copyOrShow(text, label) {
-    if (await copyText(text)) { toast(label + ' copied. Paste it into WhatsApp.'); return; }
+    const cap = label.charAt(0).toUpperCase() + label.slice(1);
+    if (await copyText(text)) { toast(cap + ' copied to clipboard.'); return; }
     const ta = h('textarea', { rows: 12, readonly: true }, text);
-    const close = openSheet(h('div', null,
-      h('h2', null, 'Copy ' + label),
+    const close = openSheet('Copy ' + label, h('div', { class: 'stack' },
       h('p', { class: 'muted small-text' }, 'Your browser blocked automatic copying. Press and hold in the box, select all, then copy.'),
       ta,
       h('button', { class: 'btn big', onclick: () => close() }, 'Done')));
@@ -194,16 +208,26 @@
   }
 
   /* =============================== sheets =============================== */
-  function openSheet(content) {
+  function openSheet(titleOrContent, maybeContent) {
+    const hasTitle = typeof titleOrContent === 'string';
+    const title = hasTitle ? titleOrContent : '';
+    const content = hasTitle ? maybeContent : titleOrContent;
     const root = $('#sheet-root');
-    const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }, content);
-    const backdrop = h('div', { class: 'sheet-backdrop' }, sheet);
+    let closed = false;
     function close() {
+      if (closed) return;
+      closed = true;
       backdrop.remove();
-      document.body.classList.remove('sheet-open');
+      if (!root.children.length) document.body.classList.remove('sheet-open');
       document.removeEventListener('keydown', onKey);
     }
-    function onKey(e) { if (e.key === 'Escape') close(); }
+    function onKey(e) { if (e.key === 'Escape' && backdrop === root.lastElementChild) close(); }
+    const head = title ? h('div', { class: 'sheet-head' },
+      h('h2', null, title),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, icon('x', 20))) : null;
+    const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Dialog', tabindex: '-1' },
+      head, h('div', { class: 'sheet-body' }, content));
+    const backdrop = h('div', { class: 'sheet-backdrop' }, sheet);
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
     document.addEventListener('keydown', onKey);
     root.appendChild(backdrop);
@@ -211,6 +235,26 @@
     sheet.focus({ preventScroll: true });
     sheet.scrollTop = 0;
     return close;
+  }
+
+  function confirmSheet(title, message, confirmLabel, isDanger) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => { if (settled) return; settled = true; close(); resolve(ok); };
+      const close = openSheet(title, h('div', { class: 'stack' },
+        h('p', { class: 'muted' }, message),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn grow', type: 'button', onclick: () => done(false) }, 'Cancel'),
+          h('button', { class: 'btn grow ' + (isDanger ? 'danger' : 'primary'), type: 'button', onclick: () => done(true) }, confirmLabel || 'Confirm'))));
+      const root = $('#sheet-root');
+      const backdrop = root.lastElementChild;
+      if (backdrop) {
+        const obs = new MutationObserver(() => {
+          if (!backdrop.isConnected) { obs.disconnect(); if (!settled) { settled = true; resolve(false); } }
+        });
+        obs.observe(root, { childList: true });
+      }
+    });
   }
 
   /* =============================== shared components =============================== */
@@ -300,33 +344,45 @@
       return q.split(/\s+/).every((w) => hay.includes(w));
     }
 
+    function planCounts() {
+      const m = {};
+      state.plan.items.forEach((i) => { m[i.recipeId] = (m[i.recipeId] || 0) + 1; });
+      return m;
+    }
+
     function renderList() {
       list.textContent = '';
       const items = state.recipes.filter(matches).sort((a, b) => a.title.localeCompare(b.title));
       if (!items.length) {
         list.appendChild(h('div', { class: 'empty' },
           emptyIcon('chef-hat'),
-          h('p', null, state.recipes.length ? 'No recipes match your search.' : 'No recipes yet. Tap + to add your first one.')));
+          h('p', null, state.recipes.length ? 'No recipes match your search.' : 'No recipes yet. Tap New to add your first one.')));
         return;
       }
+      const counts = planCounts();
       items.forEach((r) => {
-        list.appendChild(h('div', { class: 'card recipe-card' + (r.image ? ' has-photo' : '') },
-          h('a', { href: '#/recipe/' + r.id, style: null, class: 'title-link', 'aria-label': 'Open ' + r.title },
+        const n = counts[r.id] || 0;
+        list.appendChild(h('div', { class: 'card recipe-card' },
+          h('a', { href: '#/recipe/' + r.id, class: 'title-link', 'aria-label': 'Open ' + r.title },
             photo(r, 'card-photo'),
-            h('h3', null, r.title),
+            h('h2', null, r.title),
             r.description ? h('p', null, r.description) : null,
             h('div', { class: 'small-text muted' }, metaLine(r)),
             accessBadge(r)),
-          h('div', { class: 'row wrap between' },
+          h('div', { class: 'row wrap between card-actions' },
             h('div', null, tagEls(r)),
             h('div', { class: 'row' },
-              h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); toast('Added to plan: ' + r.title); } }, icon('plus'), 'Plan'),
-              h('button', { class: 'btn small primary', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + r.servings + '/new') }, icon('play'), 'Cook')))));
+              h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); toast('Added to plan: ' + r.title); renderList(); } },
+                icon(n ? 'check' : 'plus'), n ? 'In plan ×' + n : 'Plan'),
+              h('button', { class: 'btn small soft', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + r.servings + '/new') }, icon('play'), 'Cook')))));
       });
     }
 
-    app.append(search, scopes, chips, list,
-      h('button', { class: 'fab', type: 'button', 'aria-label': 'Add recipe', onclick: () => go('#/edit/new') }, '+'));
+    const searchRow = h('div', { class: 'row' },
+      search,
+      h('button', { class: 'btn primary', type: 'button', onclick: () => go('#/edit/new') }, icon('plus'), 'New'));
+
+    append(app, searchRow, scopes, chips, list);
     renderScopes();
     renderChips();
     renderList();
@@ -359,13 +415,13 @@
     function draw() {
       body.textContent = '';
       const f = R.factorFor(r, servings);
-      body.append(
-        h('h2', null, 'Ingredients'),
+      append(body,
+        h('h3', { class: 'section-head' }, 'Ingredients'),
         h('ul', { class: 'ing-list' }, r.ingredients.map((ing) =>
           h('li', null,
             h('span', { class: 'qty' }, R.fmtAmount(ing.amount * f, ing.unit)),
             h('span', null, ing.name, ing.prep ? h('div', { class: 'prep' }, ing.prep) : null)))),
-        h('h2', null, 'Method'),
+        h('h3', { class: 'section-head' }, 'Method'),
         h('ol', { class: 'step-list' }, r.steps.map((s, i) =>
           h('li', null,
             h('span', { class: 'step-num' }, String(i + 1)),
@@ -376,39 +432,44 @@
         r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null);
     }
 
+    function openMoreActions() {
+      const close = openSheet('More actions', h('div', { class: 'stack' },
+        h('button', { class: 'btn big', type: 'button', onclick: () => { close(); copyOrShow(R.recipeToText(r, servings), 'recipe'); } }, icon('copy'), 'Copy as text'),
+        r.access !== 'owner' ? h('button', { class: 'btn big', type: 'button', onclick: () => { close(); copyRecipe(r); } }, icon('plus'), 'Save a copy') : null,
+        r.access !== 'owner' ? h('button', { class: 'btn big danger', type: 'button', onclick: () => { close(); leaveShare(r); } }, icon('trash'), 'Remove from my list') : null,
+        r.access === 'owner' ? h('button', { class: 'btn big danger', type: 'button', onclick: () => { close(); deleteRecipe(r); } }, icon('trash'), 'Delete recipe') : null));
+    }
+
     const saved = loadCook();
     const resumable = saved && saved.recipeId === r.id && Date.now() - saved.updatedAt < 4 * 3600 * 1000;
 
-    app.append(...[
+    append(app,
       photo(r, 'hero-photo'),
       h('h2', { class: 'detail-title' }, r.title),
       r.description ? h('p', { class: 'muted' }, r.description) : null,
       sourceLink(r),
       h('div', null, tagEls(r)),
-      h('div', { class: 'row between' },
+      h('div', { class: 'row between mt-12' },
         h('div', null, h('div', { class: 'small-text muted' }, 'Servings'),
           stepper(servings, 1, 50, (v) => { servings = v; draw(); })),
         h('div', { class: 'small-text muted' }, R.totalSeconds(r) ? R.fmtDuration(R.totalSeconds(r)) + ' of timers' : '')),
-      h('div', { class: 'stack', style: null },
+      h('div', { class: 'stack mt-16' },
         h('div', { class: 'row' },
           h('button', { class: 'btn primary big', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + servings + '/new') }, icon('play'), 'Start cooking')),
         resumable ? h('button', { class: 'btn big', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + saved.servings + '/resume') },
           'Resume (step ' + (saved.idx + 1) + ' of ' + r.steps.length + ')') : null,
         h('div', { class: 'row wrap' },
           h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); state.plan.items[state.plan.items.length - 1].servings = servings; savePlan(); toast('Added to plan'); } }, icon('plus'), 'Add to plan'),
-          h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(R.recipeToText(r, servings), 'recipe') }, 'Copy for WhatsApp'),
           r.access === 'owner' ? h('button', { class: 'btn small', type: 'button', onclick: () => openShare(r) }, icon('users'), 'Share') : null,
-          canEdit(r) ? h('button', { class: 'btn small', type: 'button', onclick: () => go('#/edit/' + r.id) }, 'Edit') : null,
-          r.access !== 'owner' ? h('button', { class: 'btn small', type: 'button', onclick: () => copyRecipe(r) }, 'Save a copy') : null,
-          r.access !== 'owner' ? h('button', { class: 'btn small danger', type: 'button', onclick: () => leaveShare(r) }, 'Remove from my list') : null,
-          r.access === 'owner' ? h('button', { class: 'btn small danger', type: 'button', onclick: () => deleteRecipe(r) }, 'Delete') : null)),
-      accessBadge(r) && r.access !== 'owner' ? h('p', { class: 'muted small-text' }, r.access === 'edit' ? 'Shared by ' + r.ownerName + '. You can edit this recipe.' : 'Shared by ' + r.ownerName + '. View only: you can cook it, plan it, or save your own copy.') : null,
-      body].filter(Boolean));
+          canEdit(r) ? h('button', { class: 'btn small', type: 'button', onclick: () => go('#/edit/' + r.id) }, icon('pencil'), 'Edit') : null,
+          h('button', { class: 'btn small', type: 'button', 'aria-label': 'More actions', onclick: openMoreActions }, icon('more'), 'More'))),
+      accessBadge(r) && r.access !== 'owner' ? h('p', { class: 'muted small-text mt-12' }, r.access === 'edit' ? 'Shared by ' + r.ownerName + '. You can edit this recipe.' : 'Shared by ' + r.ownerName + '. View only: you can cook it, plan it, or save your own copy.') : null,
+      body);
     draw();
   }
 
   async function deleteRecipe(r) {
-    if (!confirm('Delete "' + r.title + '"? This cannot be undone.')) return;
+    if (!(await confirmSheet('Delete recipe', 'Delete “' + r.title + '”? This cannot be undone.', 'Delete', true))) return;
     try {
       await api('/recipes/' + r.id, 'DELETE');
       state.recipes = state.recipes.filter((x) => x.id !== r.id);
@@ -429,7 +490,7 @@
   }
 
   async function leaveShare(r) {
-    if (!confirm('Remove "' + r.title + '" from your list? The owner keeps it.')) return;
+    if (!(await confirmSheet('Remove recipe', 'Remove “' + r.title + '” from your list? The owner keeps it.', 'Remove', true))) return;
     try {
       await api('/recipes/' + r.id + '/shares/' + state.user.id, 'DELETE');
       state.recipes = state.recipes.filter((x) => x.id !== r.id);
@@ -454,6 +515,7 @@
 
     const draft = existing ? clone(existing) : { title: '', description: '', servings: 4, tags: [], ingredients: [], steps: [], notes: '', image: '', source: '' };
     let tagsText = (draft.tags || []).join(', ');
+    let dirty = false;
     const form = h('div');
 
     function nextIngId() {
@@ -467,45 +529,46 @@
       const j = i + d;
       if (j < 0 || j >= arr.length) return;
       [arr[i], arr[j]] = [arr[j], arr[i]];
+      dirty = true;
       draw();
     }
 
     function draw() {
       form.textContent = '';
-      form.append(
+      append(form,
         h('label', { class: 'field' }, h('span', null, 'Title'),
-          h('input', { type: 'text', value: draft.title, maxlength: '120', placeholder: 'e.g. Chana Masala', oninput: (e) => { draft.title = e.target.value; } })),
+          h('input', { type: 'text', value: draft.title, maxlength: '120', placeholder: 'e.g. Chana Masala', oninput: (e) => { draft.title = e.target.value; dirty = true; } })),
         h('label', { class: 'field' }, h('span', null, 'Short description'),
-          h('input', { type: 'text', value: draft.description, maxlength: '500', oninput: (e) => { draft.description = e.target.value; } })),
+          h('input', { type: 'text', value: draft.description, maxlength: '500', oninput: (e) => { draft.description = e.target.value; dirty = true; } })),
         h('div', { class: 'row' },
           h('label', { class: 'field grow' }, h('span', null, 'Serves'),
-            h('input', { type: 'number', min: '1', max: '50', inputmode: 'numeric', value: String(draft.servings), oninput: (e) => { draft.servings = Math.max(1, parseInt(e.target.value, 10) || 1); } })),
+            h('input', { type: 'number', min: '1', max: '50', inputmode: 'numeric', value: String(draft.servings), oninput: (e) => { draft.servings = Math.max(1, parseInt(e.target.value, 10) || 1); dirty = true; } })),
           h('label', { class: 'field grow' }, h('span', null, 'Tags (comma separated)'),
-            h('input', { type: 'text', value: tagsText, placeholder: 'vegetarian, curry', oninput: (e) => { tagsText = e.target.value; } }))),
-        draft.image ? h('img', { class: 'edit-photo', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
+            h('input', { type: 'text', value: tagsText, placeholder: 'vegetarian, curry', oninput: (e) => { tagsText = e.target.value; dirty = true; } }))),
+        draft.image ? h('img', { class: 'edit-photo mt-12', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
         h('label', { class: 'field' }, h('span', null, 'Photo link (optional)'),
-          h('input', { type: 'url', value: draft.image || '', placeholder: 'https://…jpg', onchange: (e) => { draft.image = e.target.value.trim(); draw(); } })));
+          h('input', { type: 'url', value: draft.image || '', placeholder: 'https://…jpg', onchange: (e) => { draft.image = e.target.value.trim(); dirty = true; draw(); } })));
 
-      form.append(h('h2', null, 'Ingredients'));
+      append(form, h('h2', null, 'Ingredients'));
       draft.ingredients.forEach((ing, i) => {
-        form.append(h('div', { class: 'edit-row' },
+        append(form, h('div', { class: 'edit-row' },
           h('div', { class: 'row' },
-            h('input', { class: 'amt', type: 'text', inputmode: 'decimal', value: ing.amount ? String(ing.amount) : '', placeholder: 'Qty', 'aria-label': 'Quantity', oninput: (e) => { ing.amount = parseAmount(e.target.value); } }),
-            h('select', { class: 'unit', 'aria-label': 'Unit', value: ing.unit, onchange: (e) => { ing.unit = e.target.value; } },
+            h('input', { class: 'amt', type: 'text', inputmode: 'decimal', value: ing.amount ? String(ing.amount) : '', placeholder: 'Qty', 'aria-label': 'Quantity', oninput: (e) => { ing.amount = parseAmount(e.target.value); dirty = true; } }),
+            h('select', { class: 'unit', 'aria-label': 'Unit', value: ing.unit, onchange: (e) => { ing.unit = e.target.value; dirty = true; } },
               R.UNITS.map((u) => h('option', { value: u }, u === '' ? '–' : u))),
-            h('input', { type: 'text', class: 'grow', value: ing.name, placeholder: 'Ingredient', 'aria-label': 'Ingredient name', oninput: (e) => { ing.name = e.target.value; } })),
+            h('input', { type: 'text', class: 'grow', value: ing.name, placeholder: 'Ingredient', 'aria-label': 'Ingredient name', oninput: (e) => { ing.name = e.target.value; dirty = true; } })),
           h('div', { class: 'row' },
-            h('input', { type: 'text', class: 'grow', value: ing.prep || '', placeholder: 'Note (e.g. chopped)', 'aria-label': 'Note', oninput: (e) => { ing.prep = e.target.value; } }),
+            h('input', { type: 'text', class: 'grow', value: ing.prep || '', placeholder: 'Note (e.g. chopped)', 'aria-label': 'Note', oninput: (e) => { ing.prep = e.target.value; dirty = true; } }),
             h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move up', onclick: () => move(draft.ingredients, i, -1) }, '▲'),
             h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move down', onclick: () => move(draft.ingredients, i, 1) }, '▼'),
-            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove ingredient', onclick: () => { draft.ingredients.splice(i, 1); draw(); } }, icon('x')))));
+            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove ingredient', onclick: () => { draft.ingredients.splice(i, 1); dirty = true; draw(); } }, icon('x')))));
       });
-      form.append(h('button', { class: 'btn', type: 'button', onclick: () => { draft.ingredients.push({ id: nextIngId(), name: '', amount: 0, unit: '', prep: '' }); draw(); } }, icon('plus'), 'Add ingredient'));
+      append(form, h('button', { class: 'btn mt-8', type: 'button', onclick: () => { draft.ingredients.push({ id: nextIngId(), name: '', amount: 0, unit: '', prep: '' }); dirty = true; draw(); } }, icon('plus'), 'Add ingredient'));
 
-      form.append(h('h2', null, 'Method'),
+      append(form, h('h2', null, 'Method'),
         h('p', { class: 'muted small-text' }, 'Use “Insert ingredient” so quantities scale with servings. Set minutes to get a timer in cooking mode.'));
       draft.steps.forEach((st, i) => {
-        const ta = h('textarea', { rows: 3, placeholder: 'What to do in this step', 'aria-label': 'Step instructions', oninput: (e) => { st.text = e.target.value; preview.textContent = R.stepPlainText(st.text, draft.ingredients, 1); } });
+        const ta = h('textarea', { rows: 3, placeholder: 'What to do in this step', 'aria-label': 'Step instructions', oninput: (e) => { st.text = e.target.value; dirty = true; preview.textContent = R.stepPlainText(st.text, draft.ingredients, 1); } });
         ta.value = st.text;
         const preview = h('div', { class: 'small-text muted' }, R.stepPlainText(st.text, draft.ingredients, 1));
         const insert = h('select', { 'aria-label': 'Insert ingredient', onchange: (e) => {
@@ -514,33 +577,38 @@
           const pos = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
           ta.value = ta.value.slice(0, pos) + '{' + token + '}' + ta.value.slice(ta.selectionEnd == null ? pos : ta.selectionEnd);
           st.text = ta.value;
+          dirty = true;
           preview.textContent = R.stepPlainText(st.text, draft.ingredients, 1);
           e.target.value = '';
+          ta.focus();
         } },
         h('option', { value: '' }, 'Insert ingredient…'),
         draft.ingredients.filter((x) => x.name.trim()).map((x) => h('option', { value: x.id }, x.name)));
-        form.append(h('div', { class: 'edit-row' },
+        append(form, h('div', { class: 'edit-row' },
           h('div', { class: 'row' },
             h('span', { class: 'step-num' }, String(i + 1)),
-            h('input', { type: 'text', class: 'grow', value: st.title || '', placeholder: 'Step title', 'aria-label': 'Step title', oninput: (e) => { st.title = e.target.value; } })),
+            h('input', { type: 'text', class: 'grow', value: st.title || '', placeholder: 'Step title', 'aria-label': 'Step title', oninput: (e) => { st.title = e.target.value; dirty = true; } })),
           ta, preview,
           h('div', { class: 'row' },
             insert,
-            h('input', { type: 'number', min: '0', step: '0.5', inputmode: 'decimal', class: 'amt', value: st.timerSeconds ? String(parseFloat((st.timerSeconds / 60).toFixed(2))) : '', placeholder: 'min', 'aria-label': 'Timer minutes', oninput: (e) => { st.timerSeconds = Math.round((parseFloat(e.target.value) || 0) * 60); } })),
+            h('input', { type: 'number', min: '0', step: '0.5', inputmode: 'decimal', class: 'amt', value: st.timerSeconds ? String(parseFloat((st.timerSeconds / 60).toFixed(2))) : '', placeholder: 'min', 'aria-label': 'Timer minutes', oninput: (e) => { st.timerSeconds = Math.round((parseFloat(e.target.value) || 0) * 60); dirty = true; } })),
           h('div', { class: 'row' },
             h('span', { class: 'muted small-text grow' }, 'Timer in minutes (optional)'),
             h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step up', onclick: () => move(draft.steps, i, -1) }, '▲'),
             h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step down', onclick: () => move(draft.steps, i, 1) }, '▼'),
-            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove step', onclick: () => { draft.steps.splice(i, 1); draw(); } }, icon('x')))));
+            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove step', onclick: () => { draft.steps.splice(i, 1); dirty = true; draw(); } }, icon('x')))));
       });
-      form.append(h('button', { class: 'btn', type: 'button', onclick: () => { draft.steps.push({ title: '', text: '', timerSeconds: 0 }); draw(); } }, icon('plus'), 'Add step'));
+      append(form, h('button', { class: 'btn mt-8', type: 'button', onclick: () => { draft.steps.push({ title: '', text: '', timerSeconds: 0 }); dirty = true; draw(); } }, icon('plus'), 'Add step'));
 
-      form.append(
+      append(form,
         h('label', { class: 'field' }, h('span', null, 'Notes / tips'),
-          h('textarea', { rows: 3, oninput: (e) => { draft.notes = e.target.value; } }, draft.notes || '')),
-        h('div', { class: 'stack', style: null },
+          h('textarea', { rows: 3, oninput: (e) => { draft.notes = e.target.value; dirty = true; } }, draft.notes || '')),
+        h('div', { class: 'stack mt-16' },
           h('button', { class: 'btn primary big', type: 'button', onclick: save }, 'Save recipe'),
-          h('button', { class: 'btn big', type: 'button', onclick: () => history.back() }, 'Cancel')));
+          h('button', { class: 'btn big', type: 'button', onclick: async () => {
+            if (dirty && !(await confirmSheet('Discard changes', 'Leave without saving your changes?', 'Discard', true))) return;
+            history.back();
+          } }, 'Cancel')));
     }
 
     async function save() {
@@ -567,14 +635,16 @@
           saved = await api('/recipes/' + id, 'PUT', payload);
           state.recipes = state.recipes.map((r) => (r.id === id ? saved : r));
         }
+        dirty = false;
         toast('Recipe saved');
         go('#/recipe/' + saved.id);
       } catch (e) { toast(e.message, true); }
     }
 
-    app.append(isNew ? importPanel((rec, via) => {
+    append(app, isNew ? importPanel((rec, via) => {
       Object.assign(draft, rec);
       tagsText = (draft.tags || []).join(', ');
+      dirty = true;
       draw();
       toast(via === 'ai' ? 'Recipe ready. Check it, then save.' : 'Recipe imported. Check it, then save.');
     }) : null, form);
@@ -643,7 +713,7 @@
       });
       const valid = items.filter((i) => recipeById(i.recipeId));
 
-      wrap.append(h('button', { class: 'btn primary big', type: 'button', onclick: openPicker }, icon('plus'), 'Add recipe to plan'));
+      wrap.append(h('button', { class: 'btn big' + (valid.length ? '' : ' primary'), type: 'button', onclick: openPicker }, icon('plus'), 'Add recipe to plan'));
 
       if (!valid.length) {
         wrap.append(h('div', { class: 'empty' }, emptyIcon('calendar'),
@@ -654,7 +724,7 @@
       valid.forEach((it) => {
         const r = recipeById(it.recipeId);
         wrap.append(h('div', { class: 'card plan-item' },
-          h('h3', null, h('a', { href: '#/recipe/' + r.id }, r.title)),
+          h('h2', null, h('a', { href: '#/recipe/' + r.id }, r.title)),
           h('div', { class: 'row wrap between' },
             h('div', null, h('div', { class: 'small-text muted' }, 'Servings'),
               stepper(it.servings, 1, 100, (v) => { it.servings = v; savePlan(); })),
@@ -662,23 +732,23 @@
               h('div', null, h('select', { 'aria-label': 'Day', value: it.day || '', onchange: (e) => { it.day = e.target.value; savePlan(); draw(); } },
                 h('option', { value: '' }, 'Any day'),
                 R.DAYS.map((d) => h('option', { value: d }, d)))))),
-          h('div', { class: 'row', style: null },
-            h('button', { class: 'btn small primary', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + it.servings + '/new') }, icon('play'), 'Cook'),
+          h('div', { class: 'row mt-12' },
+            h('button', { class: 'btn small soft', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + it.servings + '/new') }, icon('play'), 'Cook'),
             h('button', { class: 'btn small danger', type: 'button', onclick: () => { state.plan.items = state.plan.items.filter((x) => x.id !== it.id); savePlan(); draw(); } }, 'Remove'))));
       });
 
       const list = R.buildShoppingList(valid, state.recipes);
       wrap.append(
-        h('div', { class: 'card', style: null },
+        h('div', { class: 'card mt-12' },
           h('div', { class: 'muted' }, valid.length + (valid.length === 1 ? ' meal' : ' meals') + ' · ' + list.length + ' items to buy'),
-          h('div', { class: 'stack' },
+          h('div', { class: 'stack mt-12' },
             h('button', { class: 'btn primary big', type: 'button', onclick: () => go('#/shop') }, icon('cart'), 'View shopping list'),
-            h('button', { class: 'btn danger', type: 'button', onclick: () => { if (confirm('Clear the whole plan?')) { state.plan = { items: [], checked: {} }; savePlan(); draw(); } } }, 'Clear plan'))));
+            h('button', { class: 'btn danger', type: 'button', onclick: async () => { if (await confirmSheet('Clear plan', 'Remove all meals from your plan?', 'Clear plan', true)) { state.plan = { items: [], checked: {} }; savePlan(); draw(); } } }, 'Clear plan'))));
     }
 
     function openPicker() {
       let q = '';
-      const listEl = h('div');
+      const listEl = h('div', { class: 'mt-8' });
       const counts = () => {
         const m = {};
         state.plan.items.forEach((i) => { m[i.recipeId] = (m[i.recipeId] || 0) + 1; });
@@ -693,15 +763,14 @@
           .forEach((r) => {
             listEl.append(h('div', { class: 'edit-row row between' },
               h('div', { class: 'grow' }, h('b', null, r.title), h('div', { class: 'small-text muted' }, metaLine(r) + (c[r.id] ? ' · in plan ×' + c[r.id] : ''))),
-              h('button', { class: 'btn small primary', type: 'button', onclick: () => { addToPlan(r.id); drawList(); draw(); } }, icon('plus'), 'Add')));
+              h('button', { class: 'btn small soft', type: 'button', onclick: () => { addToPlan(r.id); drawList(); draw(); } }, icon('plus'), 'Add')));
           });
         if (!listEl.childNodes.length) listEl.append(h('p', { class: 'muted' }, 'No recipes found.'));
       }
-      const close = openSheet(h('div', null,
-        h('h2', null, 'Add to plan'),
+      const close = openSheet('Add to plan', h('div', null,
         h('input', { type: 'search', placeholder: 'Search recipes', 'aria-label': 'Search recipes', oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawList(); } }),
         listEl,
-        h('div', { class: 'stack', style: null }, h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Done'))));
+        h('div', { class: 'stack mt-16' }, h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Done'))));
       drawList();
     }
 
@@ -719,61 +788,73 @@
       return;
     }
     const list = R.buildShoppingList(valid, state.recipes);
+    const mergedByAisle = R.groupByAisle(list).map((g) => {
+      const byName = new Map();
+      g.items.forEach((it) => {
+        let m = byName.get(it.name);
+        if (!m) { m = { name: it.name, qtys: [], keys: [], recipes: [] }; byName.set(it.name, m); }
+        m.qtys.push(it.qty);
+        m.keys.push(it.key);
+        it.recipes.forEach((t) => { if (!m.recipes.includes(t)) m.recipes.push(t); });
+      });
+      return { aisle: g.aisle, items: Array.from(byName.values()) };
+    });
+    const allMerged = mergedByAisle.flatMap((g) => g.items);
+    const isRowDone = (m) => m.keys.every((k) => state.plan.checked[k]);
     const titles = Array.from(new Set(valid.map((i) => recipeById(i.recipeId).title)));
     const summary = h('div', { class: 'muted' });
     const body = h('div');
 
     function updateSummary() {
-      const done = list.filter((i) => state.plan.checked[i.key]).length;
-      summary.textContent = done + ' of ' + list.length + ' items ticked';
+      const done = allMerged.filter(isRowDone).length;
+      summary.textContent = done + ' of ' + allMerged.length + ' items ticked';
     }
 
     const allBtn = h('button', { class: 'btn small', type: 'button', onclick: () => {
-      const tickAll = !list.every((i) => state.plan.checked[i.key]);
+      const tickAll = !allMerged.every(isRowDone);
       setTicked(list, tickAll);
     } });
 
     function setTicked(items, on) {
-      items.forEach((i) => { if (on) state.plan.checked[i.key] = true; else delete state.plan.checked[i.key]; });
+      items.forEach((i) => {
+        const keys = i.keys || [i.key];
+        keys.forEach((k) => { if (on) state.plan.checked[k] = true; else delete state.plan.checked[k]; });
+      });
       savePlan();
       draw();
     }
 
     function draw() {
       body.textContent = '';
-      R.groupByAisle(list).forEach((g) => {
-        const done = g.items.filter((i) => state.plan.checked[i.key]).length;
+      mergedByAisle.forEach((g) => {
+        const done = g.items.filter(isRowDone).length;
         const groupBox = h('input', { type: 'checkbox', checked: done === g.items.length, 'aria-label': 'Tick all in ' + g.aisle,
           onchange: (e) => setTicked(g.items, e.target.checked) });
         groupBox.indeterminate = done > 0 && done < g.items.length;
         body.append(h('div', { class: 'aisle' },
           h('label', { class: 'aisle-head' }, groupBox, h('h2', null, g.aisle), h('span', { class: 'small-text muted' }, done + '/' + g.items.length)),
           g.items.map((it) => {
-            const checked = !!state.plan.checked[it.key];
+            const checked = isRowDone(it);
             const row = h('label', { class: 'shop-item' + (checked ? ' done' : '') },
-              h('input', { type: 'checkbox', checked, onchange: (e) => {
-                if (e.target.checked) state.plan.checked[it.key] = true; else delete state.plan.checked[it.key];
-                savePlan();
-                draw();
-              } }),
+              h('input', { type: 'checkbox', checked, onchange: (e) => setTicked([it], e.target.checked) }),
               h('div', { class: 'what' },
-                h('span', { class: 'qty' }, it.qty + ' '), it.name,
+                h('span', { class: 'qty' }, it.qtys.join(' + ') + ' '), it.name,
                 h('div', { class: 'for' }, it.recipes.join(' · '))));
             return row;
           })));
       });
       updateSummary();
-      allBtn.textContent = list.every((i) => state.plan.checked[i.key]) ? 'Untick all' : 'Tick all';
+      allBtn.textContent = allMerged.every(isRowDone) ? 'Untick all' : 'Tick all';
     }
 
-    app.append(
+    append(app,
       summary,
-      h('div', { class: 'row wrap', style: null },
-        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }), 'shopping list') }, 'Copy for WhatsApp'),
+      h('div', { class: 'row wrap mt-12' },
+        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
         navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: 'Shopping list', text: R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }) }).catch(() => {}) }, 'Share') : null,
         allBtn),
       body,
-      h('p', { class: 'muted small-text' }, 'Quantities are added up across your planned meals. Counted items such as onions are rounded up. Water is left off.'));
+      h('p', { class: 'muted small-text mt-16' }, 'Quantities are added up across your planned meals. Counted items such as onions are rounded up. Water is left off.'));
     draw();
   }
 
@@ -857,7 +938,8 @@
 
   async function openShare(r) {
     const body = h('div', { class: 'stack' });
-    const close = openSheet(h('div', null, h('h2', null, 'Share “' + r.title + '”'), body));
+    const close = openSheet('Share “' + r.title + '”', body);
+    let tab = 'public';
     let emailVal = '';
     let emailPerm = 'view';
     let linkPerm = 'view';
@@ -869,70 +951,81 @@
       r.sharedCount = info.shares.length;
       body.textContent = '';
 
-      const pmsg = state.user.name + ' shared the recipe “' + r.title + '” with you: ';
-      if (r.publicToken) {
-        body.append(h('h3', null, 'Link anyone can open (no account needed)'),
-          linkBlock(publicUrl(r.publicToken), pmsg, state.user.name + ' shared a recipe with you', '',
-            'Anyone with this link can read the recipe. It does not expire. Stop sharing to turn it off.'),
-          h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
-            try { await api('/recipes/' + r.id + '/public-link', 'DELETE'); r.publicToken = null; draw(); } catch (e) { toast(e.message, true); }
-          } }, 'Stop sharing link'));
+      const tabs = h('div', { class: 'chips', role: 'group', 'aria-label': 'Share mode' },
+        [['public', 'Public link'], ['people', 'Invite person' + (info.shares.length ? ' (' + info.shares.length + ')' : '')]].map(([v, label]) =>
+          h('button', {
+            class: 'chip' + (tab === v ? ' on' : ''), type: 'button', 'aria-pressed': String(tab === v),
+            onclick: () => { tab = v; draw(); },
+          }, label)));
+      body.append(tabs);
+
+      if (tab === 'public') {
+        const pmsg = state.user.name + ' shared the recipe “' + r.title + '” with you: ';
+        if (r.publicToken) {
+          body.append(
+            h('p', { class: 'muted small-text' }, 'Anyone with this link can read and cook the recipe without an account.'),
+            linkBlock(publicUrl(r.publicToken), pmsg, state.user.name + ' shared a recipe with you', '',
+              'This link does not expire. Stop sharing to turn it off.'),
+            h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+              try { await api('/recipes/' + r.id + '/public-link', 'DELETE'); r.publicToken = null; draw(); } catch (e) { toast(e.message, true); }
+            } }, 'Stop sharing link'));
+        } else {
+          body.append(
+            h('p', { class: 'muted small-text' }, 'Create a view-only link to send by WhatsApp or email. Recipients do not need an account.'),
+            h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
+              try { const res = await api('/recipes/' + r.id + '/public-link', 'POST', {}); r.publicToken = res.token; draw(); } catch (e) { toast(e.message, true); }
+            } }, 'Create public link'));
+        }
       } else {
-        body.append(h('h3', null, 'Link anyone can open (no account needed)'),
-          h('p', { class: 'muted small-text' }, 'Send it by WhatsApp or email. They can read and cook the recipe without signing up.'),
-          h('button', { class: 'btn primary', type: 'button', onclick: async () => {
-            try { const res = await api('/recipes/' + r.id + '/public-link', 'POST', {}); r.publicToken = res.token; draw(); } catch (e) { toast(e.message, true); }
-          } }, 'Create public link'));
+        body.append(h('h3', null, 'People with access'));
+        if (!info.shares.length) body.append(h('p', { class: 'muted small-text' }, 'Only you, for now. Recipes stay private until you share them.'));
+        info.shares.forEach((s) => body.append(h('div', { class: 'edit-row row between wrap' },
+          h('div', { class: 'grow' }, h('b', null, s.name), h('div', { class: 'small-text muted' }, s.email)),
+          permSelect(s.permission, async (v) => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'PUT', { permission: v }); toast('Updated'); } catch (e) { toast(e.message, true); } }),
+          h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Remove'))));
+
+        const emailIn = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'friend@example.com', value: emailVal, 'aria-label': 'Their email', oninput: (e) => { emailVal = e.target.value; } });
+        body.append(h('h3', null, 'Share by email'),
+          h('p', { class: 'muted small-text' }, 'Existing accounts see the recipe immediately. New people receive a link (editing requires an account).'),
+          emailIn,
+          h('div', { class: 'row' }, permSelect(emailPerm, (v) => { emailPerm = v; }),
+            h('button', { class: 'btn primary grow', type: 'button', onclick: async () => {
+              try {
+                const res = await api('/recipes/' + r.id + '/shares', 'POST', { email: emailVal.trim(), permission: emailPerm });
+                if (res.status === 'shared') { toast('Shared with ' + res.user.name); emailVal = ''; linkOut = null; draw(); return; }
+                if (res.status === 'public') r.publicToken = res.token;
+                linkOut = { url: res.status === 'public' ? publicUrl(res.token) : inviteUrl(res.token), email: emailVal.trim(), perm: emailPerm, open: res.status === 'public' };
+                emailVal = '';
+                draw();
+              } catch (e) { toast(e.message, true); }
+            } }, 'Share')));
+
+        body.append(h('h3', null, 'Single-use invite link'),
+          h('div', { class: 'row' }, permSelect(linkPerm, (v) => { linkPerm = v; }),
+            h('button', { class: 'btn grow', type: 'button', onclick: async () => {
+              try {
+                const res = await api('/recipes/' + r.id + '/invites', 'POST', { permission: linkPerm });
+                linkOut = { url: inviteUrl(res.token), email: '', perm: linkPerm };
+                draw();
+              } catch (e) { toast(e.message, true); }
+            } }, 'Create invite link')));
+
+        if (linkOut) {
+          const msg = state.user.name + ' shared the recipe “' + r.title + '” with you on Recipe Planner (' + permLabel(linkOut.perm).toLowerCase() + ').';
+          body.append(h('p', null, h('b', null, 'Link ready (' + permLabel(linkOut.perm).toLowerCase() + ')')),
+            linkBlock(linkOut.url, msg, state.user.name + ' shared a recipe with you', linkOut.email,
+              linkOut.open ? 'Anyone with this link can read the recipe, no account needed. It does not expire.' : undefined));
+        }
+
+        if (info.invites.length) {
+          body.append(h('h3', null, 'Unused links'));
+          info.invites.forEach((iv) => body.append(h('div', { class: 'edit-row row between' },
+            h('div', { class: 'grow small-text' }, permLabel(iv.permission) + (iv.email ? ' · for ' + iv.email : '') + ' · expires ' + new Date(iv.expiresAt).toLocaleDateString()),
+            h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/invites/' + iv.id, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Revoke'))));
+        }
       }
 
-      body.append(h('h3', null, 'People with access'));
-      if (!info.shares.length) body.append(h('p', { class: 'muted small-text' }, 'Only you, for now. Recipes are private until you share them.'));
-      info.shares.forEach((s) => body.append(h('div', { class: 'edit-row row between wrap' },
-        h('div', { class: 'grow' }, h('b', null, s.name), h('div', { class: 'small-text muted' }, s.email)),
-        permSelect(s.permission, async (v) => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'PUT', { permission: v }); toast('Updated'); } catch (e) { toast(e.message, true); } }),
-        h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Remove'))));
-
-      const emailIn = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'friend@example.com', value: emailVal, 'aria-label': 'Their email', oninput: (e) => { emailVal = e.target.value; } });
-      body.append(h('h3', null, 'Share with someone by email'),
-        h('p', { class: 'muted small-text' }, 'If they already have an account the recipe appears in their list straight away. If not, you get a link they can open without signing up (for “Can edit” they must sign up).'),
-        emailIn,
-        h('div', { class: 'row' }, permSelect(emailPerm, (v) => { emailPerm = v; }),
-          h('button', { class: 'btn primary grow', type: 'button', onclick: async () => {
-            try {
-              const res = await api('/recipes/' + r.id + '/shares', 'POST', { email: emailVal.trim(), permission: emailPerm });
-              if (res.status === 'shared') { toast('Shared with ' + res.user.name); emailVal = ''; linkOut = null; draw(); return; }
-              if (res.status === 'public') r.publicToken = res.token;
-              linkOut = { url: res.status === 'public' ? publicUrl(res.token) : inviteUrl(res.token), email: emailVal.trim(), perm: emailPerm, open: res.status === 'public' };
-              emailVal = '';
-              draw();
-            } catch (e) { toast(e.message, true); }
-          } }, 'Share')));
-
-      body.append(h('h3', null, 'Or send a link (WhatsApp, email…)'),
-        h('div', { class: 'row' }, permSelect(linkPerm, (v) => { linkPerm = v; }),
-          h('button', { class: 'btn primary grow', type: 'button', onclick: async () => {
-            try {
-              const res = await api('/recipes/' + r.id + '/invites', 'POST', { permission: linkPerm });
-              linkOut = { url: inviteUrl(res.token), email: '', perm: linkPerm };
-              draw();
-            } catch (e) { toast(e.message, true); }
-          } }, 'Create link')));
-
-      if (linkOut) {
-        const msg = state.user.name + ' shared the recipe “' + r.title + '” with you on Recipe Planner (' + permLabel(linkOut.perm).toLowerCase() + ').';
-        body.append(h('p', null, h('b', null, 'Link ready (' + permLabel(linkOut.perm).toLowerCase() + ')')),
-          linkBlock(linkOut.url, msg, state.user.name + ' shared a recipe with you', linkOut.email,
-            linkOut.open ? 'Anyone with this link can read the recipe, no account needed. It does not expire.' : undefined));
-      }
-
-      if (info.invites.length) {
-        body.append(h('h3', null, 'Unused links'));
-        info.invites.forEach((iv) => body.append(h('div', { class: 'edit-row row between' },
-          h('div', { class: 'grow small-text' }, permLabel(iv.permission) + (iv.email ? ' · for ' + iv.email : '') + ' · expires ' + new Date(iv.expiresAt).toLocaleDateString()),
-          h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/invites/' + iv.id, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Revoke'))));
-      }
-
-      body.append(h('button', { class: 'btn big', type: 'button', onclick: () => { close(); render(); } }, 'Done'));
+      body.append(h('button', { class: 'btn big mt-12', type: 'button', onclick: () => { close(); render(); } }, 'Done'));
     }
     draw();
   }
@@ -1016,7 +1109,7 @@
             } catch (e) { toast(e.message, true); }
           } }, 'Reset password'),
           u.id !== state.user.id ? h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
-            if (!confirm('Remove ' + u.name + '? Their recipes are moved to your account.')) return;
+            if (!(await confirmSheet('Remove user', 'Remove ' + u.name + '? Their recipes move to your account.', 'Remove', true))) return;
             try { await api('/admin/users/' + u.id, 'DELETE'); toast('Removed'); drawAdmin(); } catch (e) { toast(e.message, true); }
           } }, 'Remove') : null))));
     }
@@ -1074,20 +1167,11 @@
     }
     drawAi();
 
-    const close = openSheet(h('div', { class: 'stack' },
-      h('h2', null, 'Theme'),
-      themePicker(),
-      h('h2', null, 'Account'),
-      h('div', { class: 'small-text muted' }, 'Signed in as ' + state.user.email),
-      h('div', { class: 'row' }, nameIn, h('button', { class: 'btn', type: 'button', onclick: async () => {
-        try { const r = await api('/account', 'PUT', { name: nameIn.value }); state.user = r.user; toast('Name saved'); } catch (e) { toast(e.message, true); }
-      } }, 'Save')),
-      pwBox,
-      inviteBox,
-      h('h2', null, 'AI assistant'),
-      aiBox,
-      adminBox,
-      h('h2', null, 'Backup'),
+    const settingsGroup = (title, bodyEl) => h('details', { class: 'settings-group' },
+      h('summary', null, title),
+      h('div', { class: 'settings-group-body stack' }, bodyEl));
+
+    const backupBox = h('div', { class: 'stack' },
       h('a', { class: 'btn big', href: '/api/export', download: 'recipe-planner-backup.json' }, icon('download'), 'Export my recipes (JSON)'),
       h('button', { class: 'btn big', type: 'button', onclick: () => file.click() }, icon('upload'), 'Import backup (merge)'),
       file,
@@ -1099,10 +1183,23 @@
           close();
           render();
         } catch (e) { toast(e.message, true); }
-      } }, 'Restore starter recipes'),
+      } }, 'Restore starter recipes'));
+
+    const close = openSheet('Settings', h('div', { class: 'stack' },
+      h('h3', null, 'Theme'),
+      themePicker(),
+      h('h3', null, 'Account'),
+      h('div', { class: 'small-text muted' }, 'Signed in as ' + state.user.email),
+      h('div', { class: 'row' }, nameIn, h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try { const r = await api('/account', 'PUT', { name: nameIn.value }); state.user = r.user; toast('Name saved'); } catch (e) { toast(e.message, true); }
+      } }, 'Save')),
+      pwBox,
+      inviteBox,
+      settingsGroup('AI assistant', aiBox),
+      state.user.role === 'admin' ? settingsGroup('People & admin', adminBox) : null,
+      settingsGroup('Backup & starter recipes', backupBox),
       h('p', { class: 'muted small-text' }, 'Tip: on your phone use “Add to Home Screen” to open this like an app. Your recipes are private to your account until you share them.'),
-      h('button', { class: 'btn danger big', type: 'button', onclick: logout }, 'Log out'),
-      h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Close')));
+      h('button', { class: 'btn danger big', type: 'button', onclick: logout }, 'Log out')));
   }
 
   async function logout() {
@@ -1116,7 +1213,7 @@
 
   /* =============================== sign-in screens =============================== */
   function authShell(app, title, subtitle, ...children) {
-    document.title = title + ' · Recipe Planner';
+    document.title = title === 'Recipe Planner' ? title : title + ' · Recipe Planner';
     app.append(h('div', { class: 'auth-card' },
       emptyIcon('chef-hat'),
       h('h1', null, title),
@@ -1497,9 +1594,9 @@
     if (b) b.scrollTop = 0;
   }
 
-  function exitCook() {
+  async function exitCook() {
     const running = Object.values(cook.timers).some((t) => t.endAt);
-    if (running && !confirm('You have timers running. Leave cooking mode? They will keep counting and you can resume.')) return;
+    if (running && !(await confirmSheet('Timers running', 'Leave cooking mode? Timers keep counting and you can resume.', 'Leave'))) return;
     const id = cook.recipe.id;
     saveCook();
     leaveCook();
@@ -1534,11 +1631,10 @@
       });
     }
     draw();
-    const close = openSheet(h('div', null,
-      h('h2', null, 'Ingredients (serves ' + servings + ')'),
+    const close = openSheet('Ingredients (serves ' + servings + ')', h('div', null,
       h('p', { class: 'muted small-text' }, 'Tick things off as you get them ready.'),
       list,
-      h('div', { class: 'stack', style: null }, h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Back to cooking'))));
+      h('div', { class: 'stack mt-16' }, h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Back to cooking'))));
   }
 
   /* =============================== router =============================== */
