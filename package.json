@@ -1,0 +1,12 @@
+{
+  "name": "recipe-planner",
+  "version": "1.0.0",
+  "description": "Mobile-first recipe planner: weekly meal plan, shopping list and step-by-step cooking mode with timers.",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

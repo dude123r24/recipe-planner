@@ -1,0 +1,9 @@
+services:
+  recipe-planner:
+    build: .
+    container_name: recipe-planner
+    restart: unless-stopped
+    ports:
+      - "8080:8080"          # change the left number to use another port on the server
+    volumes:
+      - ./data:/data         # recipes.json and plan.json live here: back this folder up
