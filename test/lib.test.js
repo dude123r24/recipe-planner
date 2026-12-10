@@ -130,3 +130,56 @@ test('WhatsApp text for a recipe and a shopping list', () => {
   assert.match(s, /^\*Shopping list\* 🛒/);
   assert.match(s, /\*Rice, grains & dry goods\*/);
 });
+
+test('parseIngredientLine reads amount, unit, name and note', () => {
+  const p = R.parseIngredientLine;
+  assert.deepEqual(p('1½ cups plain flour, sifted'), { name: 'plain flour', amount: 1.5, unit: 'cup', prep: 'sifted' });
+  assert.deepEqual(p('2 tbsp olive oil'), { name: 'olive oil', amount: 2, unit: 'tbsp', prep: '' });
+  assert.deepEqual(p('400g chopped tomatoes'), { name: 'chopped tomatoes', amount: 400, unit: 'g', prep: '' });
+  assert.deepEqual(p('1/2 tsp ground cumin'), { name: 'ground cumin', amount: 0.5, unit: 'tsp', prep: '' });
+  assert.deepEqual(p('Salt and pepper, to taste'), { name: 'Salt and pepper', amount: 0, unit: '', prep: 'to taste' });
+  assert.deepEqual(p('3 cloves garlic (minced)'), { name: 'cloves garlic', amount: 3, unit: '', prep: '(minced)' });
+  assert.equal(p('1 lb chicken thighs').amount, 454);
+  assert.equal(p('1 lb chicken thighs').unit, 'g');
+  assert.equal(p('2-3 green chillies').amount, 2);
+});
+
+test('detectTimerSeconds finds the first cooking time', () => {
+  assert.equal(R.detectTimerSeconds('Simmer for 10-15 minutes.'), 900);
+  assert.equal(R.detectTimerSeconds('Bake 1 hour 30 minutes'), 5400);
+  assert.equal(R.detectTimerSeconds('Stir well.'), 0);
+});
+
+test('parseServings handles schema.org recipeYield shapes', () => {
+  assert.equal(R.parseServings('Serves 4-6'), 4);
+  assert.equal(R.parseServings(['8', '8 servings']), 8);
+  assert.equal(R.parseServings(null), 4);
+});
+
+test('importer reads schema.org JSON-LD recipes', () => {
+  const I = require('../importer.js');
+  const html = '<html><head><meta property="og:image" content="/og.jpg"><script type="application/ld+json">' + JSON.stringify({
+    '@context': 'https://schema.org',
+    '@graph': [{ '@type': 'WebPage' }, {
+      '@type': ['Recipe'], name: 'Chana &amp; Rice', recipeYield: ['4', '4 servings'], image: [{ url: 'http://cdn.example.com/dish.jpg' }],
+      recipeIngredient: ['1 cup rice', '2 tbsp ghee'],
+      recipeInstructions: [{ '@type': 'HowToSection', name: 'Rice', itemListElement: [{ '@type': 'HowToStep', text: 'Rinse the rice.' }, { '@type': 'HowToStep', text: 'Cook for 12 minutes.' }] }],
+    }],
+  }) + '</script></head></html>';
+  const raw = I.extractStructured(html, 'https://site.example.com/r/1');
+  const r = I.normalize(raw, 'https://site.example.com/r/1');
+  assert.equal(r.title, 'Chana & Rice');
+  assert.equal(r.servings, 4);
+  assert.equal(r.image, 'https://cdn.example.com/dish.jpg');
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.unit, i.name]), [[1, 'cup', 'rice'], [2, 'tbsp', 'ghee']]);
+  assert.equal(r.steps.length, 2);
+  assert.equal(r.steps[0].title, 'Rice');
+  assert.equal(r.steps[1].timerSeconds, 720);
+  assert.equal(I.extractStructured('<html>no data</html>', 'https://x.example'), null);
+});
+
+test('importer blocks private and special addresses', () => {
+  const I = require('../importer.js');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']) assert.equal(I.isPublicIp(ip), false, ip);
+  for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111']) assert.equal(I.isPublicIp(ip), true, ip);
+});

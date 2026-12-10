@@ -8,6 +8,7 @@ const path = require('path');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.SETUP_CODE = 'TEST-SETUP-CODE';
+process.env.REGISTER_LIMIT = '100';
 const { createServer, ready } = require('../server.js');
 
 let server;
@@ -244,8 +245,21 @@ test('recipe share link: new person joins through the link and gets the chosen p
   assert.equal((await bob.call('GET', '/api/recipes/' + id)).json.access, 'edit');
   assert.equal((await bob.call('POST', '/api/invites/' + inv2.json.token + '/accept', {})).status, 404); // used up
 
-  // sharing by email with an unknown address returns an invite link instead
-  const unk = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'new@example.com', permission: 'view' });
+  // view-only share to an unknown address returns a public link that needs no account
+  const pub = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'new@example.com', permission: 'view' });
+  assert.equal(pub.json.status, 'public');
+  const seen = await anon.call('GET', '/api/public/' + pub.json.token);
+  assert.equal(seen.status, 200);
+  assert.ok(seen.json.title);
+  assert.equal(seen.json.email, undefined);
+  assert.equal(seen.json.id, undefined);
+  assert.equal((await anon.call('GET', '/api/public/not-a-real-token-not-a-real-token')).status, 404);
+  assert.equal((await cara.call('POST', '/api/recipes/' + id + '/public-link', {})).status, 403); // only the owner
+  assert.equal((await owner.call('DELETE', '/api/recipes/' + id + '/public-link')).status, 200);
+  assert.equal((await anon.call('GET', '/api/public/' + pub.json.token)).status, 404);
+
+  // edit access to an unknown address still needs an account, so it returns an invite link
+  const unk = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'new2@example.com', permission: 'edit' });
   assert.equal(unk.json.status, 'invited');
   assert.ok(unk.json.token.length > 20);
   // revoke it
@@ -342,4 +356,70 @@ test('login lockout after repeated failures', async () => {
   let last;
   for (let i = 0; i < 12; i++) last = await c.call('POST', '/api/login', { email: 'lockme@example.com', password: 'bad-password-' + i });
   assert.equal(last.status, 429);
+});
+
+test('public link: visitor can sign up through it and save a copy; revoked link stops working', async () => {
+  const mk = await owner.call('POST', '/api/recipes', sample());
+  const link = await owner.call('POST', '/api/recipes/' + mk.json.id + '/public-link', {});
+  const tok = link.json.token;
+
+  const v = client();
+  assert.equal((await v.call('POST', '/api/public/' + tok + '/copy', {})).status, 401); // must log in to save
+  assert.equal((await v.call('POST', '/api/register', { name: 'Vee', email: 'vee@example.com', password: PW })).status, 403); // no link, no invite
+  assert.equal((await v.call('POST', '/api/register', { name: 'Vee', email: 'vee@example.com', password: PW, publicToken: tok })).status, 201);
+
+  const seen = await v.call('GET', '/api/public/' + tok);
+  assert.equal(seen.json.mine, false);
+  const saved = await v.call('POST', '/api/public/' + tok + '/copy', {});
+  assert.equal(saved.status, 201);
+  assert.equal(saved.json.access, 'owner');
+  assert.notEqual(saved.json.id, mk.json.id);
+  assert.equal(saved.json.publicToken, null); // the copy is private
+  assert.equal((await v.call('GET', '/api/recipes')).json.some((r) => r.id === saved.json.id), true);
+  assert.equal((await owner.call('GET', '/api/public/' + tok)).json.mine, true);
+
+  await owner.call('DELETE', '/api/recipes/' + mk.json.id + '/public-link');
+  assert.equal((await v.call('POST', '/api/public/' + tok + '/copy', {})).status, 404);
+  const late = client();
+  assert.equal((await late.call('POST', '/api/register', { name: 'Late', email: 'late@example.com', password: PW, publicToken: tok })).status, 403);
+});
+
+test('AI settings: key is stored encrypted and never returned; bad input is refused', async () => {
+  const none = await owner.call('GET', '/api/account/ai');
+  assert.equal(none.json.hasKey, false);
+  assert.ok(none.json.providers.some((p) => p.id === 'gemini'));
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'gemini' })).status, 400); // no key
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'nope', apiKey: 'k' })).status, 400);
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'https://127.0.0.1/v1' })).status, 400);
+  const saved = await owner.call('PUT', '/api/account/ai', { provider: 'gemini', apiKey: 'SECRET-KEY-123', model: '' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.hasKey, true);
+  assert.ok(saved.json.model);
+  assert.equal(JSON.stringify(saved.json).includes('SECRET-KEY-123'), false);
+  const db = fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8');
+  assert.equal(db.includes('SECRET-KEY-123'), false);
+  // keeping the saved key while changing the model
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'gemini', model: 'other-model' })).json.model, 'other-model');
+  // switching provider needs a new key
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'openai' })).status, 400);
+  assert.equal((await owner.call('PUT', '/api/account/ai', { provider: '' })).json.hasKey, false);
+});
+
+test('import: needs login, refuses private addresses, dish name needs an AI provider', async () => {
+  assert.equal((await anon.call('POST', '/api/import/url', { url: 'https://example.com' })).status, 401);
+  for (const url of ['http://127.0.0.1:8080/', 'http://localhost/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'file:///etc/passwd', 'http://10.0.0.1/', 'https://example.com:8443/']) {
+    const r = await owner.call('POST', '/api/import/url', { url });
+    assert.equal(r.status, 400, url);
+  }
+  const d = await owner.call('POST', '/api/import/dish', { name: 'Butter chicken' });
+  assert.equal(d.status, 422);
+  assert.match(d.json.error, /Settings/);
+});
+
+test('recipes keep an https photo and source link; other schemes are refused', async () => {
+  const ok = await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: 'http://img.example.com/a.jpg', source: 'https://example.com/r' }));
+  assert.equal(ok.status, 201);
+  assert.equal(ok.json.image, 'https://img.example.com/a.jpg');
+  assert.equal(ok.json.source, 'https://example.com/r');
+  assert.equal((await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: 'javascript:alert(1)' }))).status, 400);
 });

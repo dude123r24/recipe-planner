@@ -267,11 +267,108 @@
     return lines.join('\n');
   }
 
+  /* ---------- importing: turn free-text recipe lines into structured data ---------- */
+  const UNI_FRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5, '⅙': 1 / 6, '⅚': 5 / 6, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8 };
+  const FRAC_CHARS = Object.keys(UNI_FRAC).join('');
+  // [pattern, unit in this app, factor to convert into that unit]
+  const UNIT_ALIASES = [
+    [/^(g|gr|grams?|gms?)$/i, 'g', 1], [/^(kg|kgs|kilos?|kilograms?)$/i, 'kg', 1],
+    [/^(ml|mls|millilitres?|milliliters?)$/i, 'ml', 1], [/^(l|ltrs?|litres?|liters?)$/i, 'l', 1],
+    [/^(tsps?|teaspoons?)$/i, 'tsp', 1], [/^(tbsps?|tbs|tbls?|tablespoons?)$/i, 'tbsp', 1],
+    [/^cups?$/i, 'cup', 1], [/^(pinch|pinches)$/i, 'pinch', 1], [/^(dash|dashes)$/i, 'pinch', 1],
+    [/^handfuls?$/i, 'handful', 1], [/^dessertspoons?$/i, 'tsp', 2],
+    [/^(oz|ounces?)$/i, 'g', 28.35], [/^(lbs?|pounds?)$/i, 'g', 453.6],
+    [/^pints?$/i, 'ml', 473], [/^quarts?$/i, 'ml', 946],
+  ];
+
+  function readNumber(s) {
+    let m;
+    const num = (x) => parseFloat(String(x).replace(',', '.'));
+    if ((m = s.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)/))) return { value: +m[1] + m[2] / m[3], rest: s.slice(m[0].length) };
+    if ((m = s.match(/^(\d+)\s*\/\s*(\d+)/))) return { value: m[1] / m[2], rest: s.slice(m[0].length) };
+    if ((m = s.match(new RegExp('^(\\d+(?:[.,]\\d+)?)\\s*([' + FRAC_CHARS + '])')))) return { value: num(m[1]) + UNI_FRAC[m[2]], rest: s.slice(m[0].length) };
+    if ((m = s.match(new RegExp('^([' + FRAC_CHARS + '])')))) return { value: UNI_FRAC[m[1]], rest: s.slice(m[0].length) };
+    if ((m = s.match(/^(\d+(?:[.,]\d+)?)/))) return { value: num(m[1]), rest: s.slice(m[0].length) };
+    return null;
+  }
+
+  /** "1½ cups (200g) plain flour, sifted" -> { amount: 1.5, unit: 'cup', name: 'plain flour', prep: '(200g), sifted' } */
+  function parseIngredientLine(line) {
+    let s = String(line || '').replace(/\s+/g, ' ').trim().replace(/^[-•*▢□☐]\s*/, '');
+    const original = s;
+    const preps = [];
+    let amount = 0;
+    let unit = '';
+    const n = readNumber(s);
+    if (n) {
+      amount = n.value;
+      s = n.rest;
+      // a range like "2-3" or "2 to 3": keep the first number
+      const r = s.match(/^\s*(?:-|–|to)\s*/i);
+      if (r && readNumber(s.slice(r[0].length))) s = readNumber(s.slice(r[0].length)).rest;
+      s = s.replace(/^\s*x\s+/i, ' ');
+      const paren = s.match(/^\s*(\([^)]*\))/);
+      if (paren) { preps.push(paren[1]); s = s.slice(paren[0].length); }
+      const w = s.match(/^\s*([a-zA-Z]+\.?(?:\s?oz)?)\b\.?/);
+      if (w) {
+        const word = w[1].replace(/\.$/, '');
+        const fl = /^fl\.?\s?oz$/i.test(word);
+        const hit = fl ? ['', 'ml', 29.57] : UNIT_ALIASES.find(([re]) => re.test(word));
+        if (hit) { unit = hit[1]; amount *= hit[2]; s = s.slice(w[0].length); }
+      }
+      s = s.replace(/^\s*of\s+/i, ' ');
+    }
+    s = s.trim();
+    // parentheticals and anything after the first comma become the note
+    s = s.replace(/\s*\(([^)]*)\)/g, (m0) => { preps.push(m0.trim()); return ''; }).trim();
+    const comma = s.indexOf(',');
+    if (comma > 0) { preps.push(s.slice(comma + 1).trim()); s = s.slice(0, comma).trim(); }
+    let name = s || original;
+    if ((unit === 'g' || unit === 'ml') && amount >= 10) amount = Math.round(amount);
+    else amount = Math.round(amount * 100) / 100;
+    if (!(amount >= 0) || amount > 100000) amount = 0;
+    return {
+      name: name.slice(0, 80),
+      amount,
+      unit,
+      prep: preps.filter(Boolean).join(', ').slice(0, 100),
+    };
+  }
+
+  /** First cooking time mentioned in a step, in seconds ("simmer for 10-15 minutes" -> 900). */
+  function detectTimerSeconds(text) {
+    const re = new RegExp('(\\d+(?:[.,]\\d+)?|[' + FRAC_CHARS + '])(?:\\s*(?:-|–|to)\\s*(\\d+(?:[.,]\\d+)?))?\\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\\b', 'gi');
+    const unitSec = (u) => (/^h/i.test(u) ? 3600 : /^m/i.test(u) ? 60 : 1);
+    const val = (a, b) => (b ? parseFloat(b.replace(',', '.')) : UNI_FRAC[a] !== undefined ? UNI_FRAC[a] : parseFloat(a.replace(',', '.')));
+    const s = String(text || '');
+    const first = re.exec(s);
+    if (!first) return 0;
+    let total = val(first[1], first[2]) * unitSec(first[3]);
+    // "1 hour 30 minutes" / "1 hr and 15 mins"
+    if (/^h/i.test(first[3])) {
+      const next = re.exec(s);
+      if (next && next.index - (first.index + first[0].length) <= 6 && /^m/i.test(next[3])) total += val(next[1], next[2]) * 60;
+    }
+    total = Math.round(total);
+    return total > 0 && total <= 86400 ? total : 0;
+  }
+
+  /** recipeYield in any shape ("4", "Serves 4-6", ["4", "4 servings"], 4) -> a whole number of servings */
+  function parseServings(y) {
+    const list = Array.isArray(y) ? y : [y];
+    for (const v of list) {
+      const m = String(v === undefined || v === null ? '' : v).match(/\d+/);
+      if (m) return Math.min(50, Math.max(1, parseInt(m[0], 10)));
+    }
+    return 4;
+  }
+
   return {
     UNITS, DAYS, AISLES,
     fmtNum, fmtAmount, fmtSpoons, fmtDuration, fmtClock, fmtBase,
     factorFor, totalSeconds, stepParts, stepPlainText, ingredientLabel,
     aisleFor, toBase, buildShoppingList, groupByAisle,
     shoppingToText, recipeToText,
+    parseIngredientLine, detectTimerSeconds, parseServings,
   };
 });

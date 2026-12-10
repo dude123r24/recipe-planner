@@ -1,6 +1,6 @@
 /* Service worker: network-first so updates show immediately, cache fallback so the app opens offline. */
-const CACHE = 'recipe-planner-v2';
-const SHELL = ['/', '/app.js', '/lib.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+const CACHE = 'recipe-planner-v9';
+const SHELL = ['/', '/app.js', '/lib.js', '/theme.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -21,7 +21,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // never cache private data
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();

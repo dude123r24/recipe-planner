@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
 const { URL } = require('url');
+const importer = require('./importer.js');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -113,7 +114,18 @@ function cleanRecipe(input, id) {
     };
   });
 
-  return { id, title, description, servings, tags, ingredients, steps, notes };
+  return { id, title, description, servings, tags, ingredients, steps, notes, image: cleanUrl(input.image, 'Image link'), source: cleanUrl(input.source, 'Source link') };
+}
+
+/* An optional https link (dish photo, page the recipe came from). Plain http is upgraded, since the app runs on https. */
+function cleanUrl(v, label) {
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string' || v.length > 1000) throw new HttpError(400, label + ' is too long');
+  let u;
+  try { u = new URL(v.trim()); } catch (e) { throw new HttpError(400, label + ' must be a full web address'); }
+  if (u.protocol === 'http:') u.protocol = 'https:';
+  if (u.protocol !== 'https:') throw new HttpError(400, label + ' must start with https://');
+  return u.toString();
 }
 
 function cleanPlan(input) {
@@ -188,8 +200,9 @@ function makeLimiter(max, windowMs) {
 }
 
 const loginFails = makeLimiter(10, 15 * 60 * 1000);
-const registerHits = makeLimiter(10, 60 * 60 * 1000);
+const registerHits = makeLimiter(Number(process.env.REGISTER_LIMIT) || 10, 60 * 60 * 1000);
 const tokenLookups = makeLimiter(60, 10 * 60 * 1000);
+const importHits = makeLimiter(40, 60 * 60 * 1000);
 
 /* ---------------- database ---------------- */
 let db = null;
@@ -325,7 +338,7 @@ const BASE_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; " +
+    "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'; " +
     "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
 
@@ -437,9 +450,10 @@ function outRecipe(recipe, user) {
   const o = {
     id: recipe.id, title: recipe.title, description: recipe.description, servings: recipe.servings,
     tags: recipe.tags, ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes,
+    image: recipe.image || '', source: recipe.source || '',
     access: accessOf(user, recipe), ownerName: owner ? owner.name : 'Unknown',
   };
-  if (o.access === 'owner') o.sharedCount = recipe.shares.length;
+  if (o.access === 'owner') { o.sharedCount = recipe.shares.length; o.publicToken = recipe.publicToken || null; }
   return o;
 }
 
@@ -474,6 +488,11 @@ function currentUser(req) {
     persist();
   }
   return user;
+}
+
+function publicRecipe(token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
+  return db.recipes.find((r) => r.publicToken && safeEqual(r.publicToken, token)) || null;
 }
 
 function findInvite(token) {
@@ -550,7 +569,8 @@ route('POST', '/api/register', false, async ({ req, body }) => {
     if (!setupCode || !safeEqual(normCode(body.setupCode), normCode(setupCode))) throw new HttpError(403, 'That setup code is not right');
   } else {
     invite = findInvite(body.invite);
-    if (!invite) throw new HttpError(403, 'You need a valid invite link to create an account. Ask the person who invited you for a new one.');
+    // A public recipe link also lets a visitor sign up, so they can save that recipe to their own account.
+    if (!invite && !publicRecipe(body.publicToken)) throw new HttpError(403, 'You need a valid invite link to create an account. Ask the person who invited you for a new one.');
   }
   if (userByEmail(email)) throw new HttpError(409, 'An account with that email already exists. Please log in instead.');
 
@@ -561,9 +581,11 @@ route('POST', '/api/register', false, async ({ req, body }) => {
     setupCode = null;
     try { fs.unlinkSync(SETUP_FILE); } catch (e) { /* ignore */ }
   } else {
-    const recipe = invite.recipeId && db.recipes.find((r) => r.id === invite.recipeId);
-    if (recipe && recipe.ownerId !== user.id) addShare(recipe, user.id, invite.permission);
-    invite.usedBy = user.id;
+    if (invite) {
+      const recipe = invite.recipeId && db.recipes.find((r) => r.id === invite.recipeId);
+      if (recipe && recipe.ownerId !== user.id) addShare(recipe, user.id, invite.permission);
+      invite.usedBy = user.id;
+    }
   }
   const token = createSession(user.id);
   await persist();
@@ -669,6 +691,11 @@ route('POST', '/api/recipes/:id/shares', true, async ({ user, params, body }) =>
     await persist();
     return { status: 'shared', user: { name: target.name, email: target.email }, permission: recipe.shares.find((s) => s.userId === target.id).permission };
   }
+  if (permission === 'view') { // no account needed: hand back the public link
+    if (!recipe.publicToken) recipe.publicToken = newToken();
+    await persist();
+    return { status: 'public', token: recipe.publicToken };
+  }
   const { token, invite } = makeInvite(user, recipe.id, permission, email);
   await persist();
   return { status: 'invited', token, invite: invitePublic(invite) };
@@ -738,6 +765,142 @@ route('POST', '/api/invites/:token/accept', true, async ({ user, params }) => {
   await persist();
   return { recipeId: recipe.id, access: accessOf(user, recipe) };
 });
+
+/* --- public (no-login) view link --- */
+route('POST', '/api/recipes/:id/public-link', true, async ({ user, params }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  if (!recipe.publicToken) recipe.publicToken = newToken();
+  await persist();
+  return { token: recipe.publicToken };
+});
+
+route('DELETE', '/api/recipes/:id/public-link', true, async ({ user, params }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  delete recipe.publicToken;
+  await persist();
+  return { ok: true };
+});
+
+route('GET', '/api/public/:token', false, ({ req, user, params }) => {
+  const key = 'ip:' + clientIp(req);
+  if (tokenLookups.blocked(key)) throw new HttpError(429, 'Too many requests');
+  tokenLookups.add(key);
+  const recipe = publicRecipe(params.token);
+  if (!recipe) throw new HttpError(404, 'This link is no longer valid. Ask for a new one.');
+  const owner = userById(recipe.ownerId);
+  return {
+    title: recipe.title, description: recipe.description, servings: recipe.servings, tags: recipe.tags,
+    ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes, image: recipe.image || '', source: recipe.source || '',
+    ownerName: owner ? owner.name : 'Someone',
+    mine: !!(user && recipe.ownerId === user.id),
+  };
+});
+
+route('POST', '/api/public/:token/copy', true, async ({ user, params }) => {
+  const recipe = publicRecipe(params.token);
+  if (!recipe) throw new HttpError(404, 'This link is no longer valid. Ask for a new one.');
+  if (recipe.ownerId === user.id) return reply(200, outRecipe(recipe, user));
+  if (db.recipes.filter((r) => r.ownerId === user.id).length >= 1000) throw new HttpError(400, 'Recipe limit reached');
+  const copy = Object.assign(cleanRecipe(recipe, newId()), { ownerId: user.id, seedId: null, shares: [], updatedAt: new Date().toISOString() });
+  db.recipes.push(copy);
+  await persist();
+  return reply(201, outRecipe(copy, user));
+});
+
+/* --- AI provider (per user) and recipe import --- */
+// API keys are stored encrypted (AES-256-GCM) with a key kept in data/secret.key, never sent back to the browser.
+let secretKey = null;
+function getSecret() {
+  if (secretKey) return secretKey;
+  const f = path.join(DATA_DIR, 'secret.key');
+  try { secretKey = Buffer.from(fs.readFileSync(f, 'utf8').trim(), 'base64'); } catch (e) { /* create below */ }
+  if (!secretKey || secretKey.length !== 32) {
+    secretKey = crypto.randomBytes(32);
+    fs.writeFileSync(f, secretKey.toString('base64') + '\n', { mode: 0o600 });
+  }
+  return secretKey;
+}
+function encryptSecret(text) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', getSecret(), iv);
+  const ct = Buffer.concat([c.update(String(text), 'utf8'), c.final()]);
+  return ['v1', iv.toString('base64'), c.getAuthTag().toString('base64'), ct.toString('base64')].join(':');
+}
+function decryptSecret(blob) {
+  const [v, iv, tag, ct] = String(blob || '').split(':');
+  if (v !== 'v1') return null;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', getSecret(), Buffer.from(iv, 'base64'));
+    d.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8');
+  } catch (e) { return null; }
+}
+function aiConfigOf(user) {
+  if (!user.ai || !user.ai.provider || !user.ai.keyEnc) return null;
+  const apiKey = decryptSecret(user.ai.keyEnc);
+  return apiKey ? { provider: user.ai.provider, model: user.ai.model, baseUrl: user.ai.baseUrl, apiKey } : null;
+}
+const aiPublic = (user) => ({
+  provider: (user.ai && user.ai.provider) || '',
+  model: (user.ai && user.ai.model) || '',
+  baseUrl: (user.ai && user.ai.baseUrl) || '',
+  hasKey: !!(user.ai && user.ai.keyEnc),
+  providers: Object.entries(importer.PROVIDERS).map(([id, p]) => ({ id, label: p.label, model: p.model, keyHint: p.keyHint })),
+});
+async function runImport(fn) {
+  try { return await fn(); } catch (e) {
+    if (e instanceof importer.ImportError) return reply(e.status, { error: e.message, code: e.code });
+    throw e;
+  }
+}
+function importLimit(user) {
+  if (importHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many imports. Try again in an hour.');
+  importHits.add('u:' + user.id);
+}
+
+route('GET', '/api/account/ai', true, ({ user }) => aiPublic(user));
+
+route('PUT', '/api/account/ai', true, async ({ user, body }) => {
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Missing details');
+  const provider = String(body.provider || '');
+  if (!provider) { delete user.ai; await persist(); return aiPublic(user); }
+  if (!importer.PROVIDERS[provider]) throw new HttpError(400, 'Unknown AI provider');
+  const model = str(body.model, 100, 'Model') || importer.PROVIDERS[provider].model;
+  if (!/^[\w.\-:/@]{1,100}$/.test(model)) throw new HttpError(400, 'The model name has characters that are not allowed');
+  let baseUrl = '';
+  if (provider === 'custom') {
+    baseUrl = cleanUrl(str(body.baseUrl, 200, 'Base URL', true), 'Base URL');
+    try { importer.checkUrl(baseUrl); } catch (e) { throw new HttpError(400, e.message); }
+  }
+  const keyIn = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  if (keyIn && (keyIn.length > 400 || /[\s\u0000-\u001f]/.test(keyIn))) throw new HttpError(400, 'That API key does not look right');
+  const sameProvider = user.ai && user.ai.provider === provider;
+  if (!keyIn && !(sameProvider && user.ai.keyEnc)) throw new HttpError(400, 'Enter your API key');
+  user.ai = { provider, model, baseUrl, keyEnc: keyIn ? encryptSecret(keyIn) : user.ai.keyEnc };
+  await persist();
+  return aiPublic(user);
+});
+
+route('POST', '/api/account/ai/test', true, async ({ user }) => runImport(async () => {
+  const cfg = aiConfigOf(user);
+  if (!cfg) throw new HttpError(400, 'Save an AI provider and key first');
+  importLimit(user);
+  const text = await importer.callAi(cfg, 'Reply with this JSON object only: {"ok": true}');
+  if (!/ok/i.test(text)) throw new HttpError(502, 'The AI answered, but not as expected');
+  return { ok: true };
+}));
+
+route('POST', '/api/import/url', true, async ({ user, body }) => runImport(async () => {
+  const url = str(body && body.url, 1000, 'Link', true);
+  importLimit(user);
+  return importer.importRecipe(url, aiConfigOf(user), body && body.mode === 'ai' ? 'ai' : 'auto');
+}));
+
+route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(async () => {
+  const name = str(body && body.name, 120, 'Dish name', true);
+  importLimit(user);
+  return importer.generateRecipe(aiConfigOf(user), name, body && body.servings);
+}));
 
 /* --- plan --- */
 route('GET', '/api/plan', true, ({ user }) => planFor(user));
@@ -910,7 +1073,7 @@ function createServer() {
   loadDb();
   prepareSetupCode();
   const timer = setInterval(() => {
-    loginFails.sweep(); registerHits.sweep(); tokenLookups.sweep();
+    loginFails.sweep(); registerHits.sweep(); tokenLookups.sweep(); importHits.sweep();
     if (sweepExpired()) persist();
   }, 10 * 60 * 1000);
   timer.unref();
