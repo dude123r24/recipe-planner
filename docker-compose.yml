@@ -3,7 +3,20 @@ services:
     build: .
     container_name: recipe-planner
     restart: unless-stopped
+    environment:
+      TRUST_PROXY: "1"                      # we sit behind Cloudflare Tunnel
+      PUBLIC_URL: "${PUBLIC_URL:-https://recipe.as-ir.fun}"
+      SETUP_CODE: "${SETUP_CODE:-}"
     ports:
-      - "8080:8080"          # change the left number to use another port on the server
+      - "127.0.0.1:${HOST_PORT:-8080}:8080"  # only this machine can reach it directly
     volumes:
-      - ./data:/data         # recipes.json and plan.json live here: back this folder up
+      - ./data:/data                         # db.json lives here: back this folder up
+
+  # Optional: run the Cloudflare tunnel connector here too.  docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on: [recipe-planner]
+    # In the Cloudflare dashboard set the route's service to http://recipe-planner:8080

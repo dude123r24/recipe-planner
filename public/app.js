@@ -43,11 +43,12 @@
   }
 
   async function api(path, method, body) {
-    const opts = { method: method || 'GET', headers: {} };
+    const opts = { method: method || 'GET', headers: { 'X-Requested-With': 'recipe-planner' }, credentials: 'same-origin' };
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     const res = await fetch('/api' + path, opts);
     let data = null;
     try { data = await res.json(); } catch (e) { /* ignore */ }
+    if (res.status === 401 && state.user && !path.startsWith('/login')) { sessionExpired(); }
     if (!res.ok) throw new Error((data && data.error) || 'Request failed (' + res.status + ')');
     return data;
   }
@@ -101,10 +102,28 @@
     plan: { items: [], checked: {} },
     search: '',
     tag: '',
+    scope: 'all',
     loaded: false,
+    user: null,
+    setupRequired: false,
   };
 
+  function resetClientState() {
+    state.recipes = []; state.plan = { items: [], checked: {} }; state.search = ''; state.tag = ''; state.scope = 'all';
+    state.loaded = false; state.user = null;
+    try { localStorage.removeItem('rp-cook'); } catch (e) { /* ignore */ }
+    updateBadge();
+  }
+
+  function sessionExpired() {
+    resetClientState();
+    document.body.classList.add('auth');
+    toast('Your session has ended. Please log in again.', true);
+    go('#/login');
+  }
+
   const recipeById = (id) => state.recipes.find((r) => r.id === id);
+  const canEdit = (r) => r.access === 'owner' || r.access === 'edit';
 
   async function loadAll() {
     const [recipes, plan] = await Promise.all([api('/recipes'), api('/plan')]);
@@ -222,7 +241,20 @@
       tags.forEach((t) => chips.appendChild(mk(t, t)));
     }
 
+    const scopes = h('div', { class: 'chips', role: 'group', 'aria-label': 'Whose recipes' });
+    function renderScopes() {
+      scopes.textContent = '';
+      const hasShared = state.recipes.some((r) => r.access !== 'owner');
+      if (!hasShared) { state.scope = 'all'; return; }
+      [['all', 'All'], ['mine', 'Mine'], ['shared', 'Shared with me']].forEach(([v, label]) => scopes.appendChild(h('button', {
+        class: 'chip' + (state.scope === v ? ' on' : ''), type: 'button', 'aria-pressed': String(state.scope === v),
+        onclick: () => { state.scope = v; renderScopes(); renderList(); },
+      }, label)));
+    }
+
     function matches(r) {
+      if (state.scope === 'mine' && r.access !== 'owner') return false;
+      if (state.scope === 'shared' && r.access === 'owner') return false;
       if (state.tag && !(r.tags || []).includes(state.tag)) return false;
       const q = state.search.trim().toLowerCase();
       if (!q) return true;
@@ -245,7 +277,8 @@
           h('a', { href: '#/recipe/' + r.id, style: null, class: 'title-link', 'aria-label': 'Open ' + r.title },
             h('h3', null, r.title),
             r.description ? h('p', null, r.description) : null,
-            h('div', { class: 'small-text muted' }, metaLine(r))),
+            h('div', { class: 'small-text muted' }, metaLine(r)),
+            accessBadge(r)),
           h('div', { class: 'row wrap between' },
             h('div', null, tagEls(r)),
             h('div', { class: 'row' },
@@ -254,10 +287,16 @@
       });
     }
 
-    app.append(search, chips, list,
+    app.append(search, scopes, chips, list,
       h('button', { class: 'fab', type: 'button', 'aria-label': 'Add recipe', onclick: () => go('#/edit/new') }, '+'));
+    renderScopes();
     renderChips();
     renderList();
+  }
+
+  function accessBadge(r) {
+    if (r.access === 'owner') return r.sharedCount ? h('div', { class: 'small-text muted' }, '👥 Shared with ' + r.sharedCount) : null;
+    return h('div', { class: 'small-text muted' }, (r.access === 'edit' ? '✏️ You can edit' : '👁 View only') + ' · from ' + r.ownerName);
   }
 
   /* =============================== recipe detail =============================== */
@@ -307,8 +346,12 @@
         h('div', { class: 'row wrap' },
           h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); state.plan.items[state.plan.items.length - 1].servings = servings; savePlan(); toast('Added to plan'); } }, '＋ Add to plan'),
           h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(R.recipeToText(r, servings), 'recipe') }, 'Copy for WhatsApp'),
-          h('button', { class: 'btn small', type: 'button', onclick: () => go('#/edit/' + r.id) }, 'Edit'),
-          h('button', { class: 'btn small danger', type: 'button', onclick: () => deleteRecipe(r) }, 'Delete'))),
+          r.access === 'owner' ? h('button', { class: 'btn small', type: 'button', onclick: () => openShare(r) }, '👥 Share') : null,
+          canEdit(r) ? h('button', { class: 'btn small', type: 'button', onclick: () => go('#/edit/' + r.id) }, 'Edit') : null,
+          r.access !== 'owner' ? h('button', { class: 'btn small', type: 'button', onclick: () => copyRecipe(r) }, 'Save a copy') : null,
+          r.access !== 'owner' ? h('button', { class: 'btn small danger', type: 'button', onclick: () => leaveShare(r) }, 'Remove from my list') : null,
+          r.access === 'owner' ? h('button', { class: 'btn small danger', type: 'button', onclick: () => deleteRecipe(r) }, 'Delete') : null)),
+      accessBadge(r) && r.access !== 'owner' ? h('p', { class: 'muted small-text' }, r.access === 'edit' ? 'Shared by ' + r.ownerName + '. You can edit this recipe.' : 'Shared by ' + r.ownerName + '. View only: you can cook it, plan it, or save your own copy.') : null,
       body);
     draw();
   }
@@ -325,6 +368,26 @@
     } catch (e) { toast(e.message, true); }
   }
 
+  async function copyRecipe(r) {
+    try {
+      const c = await api('/recipes/' + r.id + '/copy', 'POST');
+      state.recipes.push(c);
+      toast('Saved a copy to your recipes');
+      go('#/recipe/' + c.id);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function leaveShare(r) {
+    if (!confirm('Remove "' + r.title + '" from your list? The owner keeps it.')) return;
+    try {
+      await api('/recipes/' + r.id + '/shares/' + state.user.id, 'DELETE');
+      state.recipes = state.recipes.filter((x) => x.id !== r.id);
+      state.plan.items = state.plan.items.filter((i) => i.recipeId !== r.id);
+      updateBadge();
+      go('#/recipes');
+    } catch (e) { toast(e.message, true); }
+  }
+
   function notFound(app) {
     setChrome({ title: 'Not found', nav: 'recipes', back: true });
     app.append(h('div', { class: 'empty' }, h('div', { class: 'big-emoji' }, '🤷'), h('p', null, 'That page or recipe could not be found.'),
@@ -335,7 +398,7 @@
   function viewEdit(app, id) {
     const isNew = id === 'new';
     const existing = isNew ? null : recipeById(id);
-    if (!isNew && !existing) return notFound(app);
+    if (!isNew && (!existing || !canEdit(existing))) return notFound(app);
     setChrome({ title: isNew ? 'New recipe' : 'Edit recipe', nav: 'recipes', back: true });
 
     const draft = existing ? clone(existing) : { title: '', description: '', servings: 4, tags: [], ingredients: [], steps: [], notes: '' };
@@ -590,6 +653,93 @@
     draw();
   }
 
+  /* =============================== sharing =============================== */
+  const inviteUrl = (token) => location.origin + '/#/invite/' + token;
+
+  function linkBlock(url, message, subject, email) {
+    const wa = 'https://wa.me/' + (email ? '' : '') + '?text=' + encodeURIComponent(message + '\n' + url);
+    const mail = 'mailto:' + (email || '') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(message + '\n\n' + url);
+    return h('div', { class: 'link-block' },
+      h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link', onfocus: (e) => e.target.select() }),
+      h('div', { class: 'row wrap' },
+        h('a', { class: 'btn small primary', href: wa, target: '_blank', rel: 'noopener noreferrer' }, 'WhatsApp'),
+        h('a', { class: 'btn small primary', href: mail }, 'Email'),
+        h('button', { class: 'btn small', type: 'button', onclick: async () => { toast((await copyText(url)) ? 'Link copied' : 'Press and hold the link to copy it'); } }, 'Copy link'),
+        navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: subject, text: message, url }).catch(() => {}) }, 'More…') : null),
+      h('p', { class: 'muted small-text' }, 'The link works once and expires in 14 days. Anyone who opens it can join, so send it only to the person you mean.'));
+  }
+
+  const permLabel = (p) => (p === 'edit' ? 'Can edit' : 'View only');
+
+  function permSelect(value, onchange, label) {
+    return h('select', { 'aria-label': label || 'Permission', value, onchange: (e) => onchange(e.target.value) },
+      h('option', { value: 'view' }, 'View only'), h('option', { value: 'edit' }, 'Can edit'));
+  }
+
+  async function openShare(r) {
+    const body = h('div', { class: 'stack' });
+    const close = openSheet(h('div', null, h('h2', null, 'Share “' + r.title + '”'), body));
+    let emailVal = '';
+    let emailPerm = 'view';
+    let linkPerm = 'view';
+    let linkOut = null;
+
+    async function draw() {
+      let info;
+      try { info = await api('/recipes/' + r.id + '/shares'); } catch (e) { toast(e.message, true); close(); return; }
+      r.sharedCount = info.shares.length;
+      body.textContent = '';
+
+      body.append(h('h3', null, 'People with access'));
+      if (!info.shares.length) body.append(h('p', { class: 'muted small-text' }, 'Only you, for now. Recipes are private until you share them.'));
+      info.shares.forEach((s) => body.append(h('div', { class: 'edit-row row between wrap' },
+        h('div', { class: 'grow' }, h('b', null, s.name), h('div', { class: 'small-text muted' }, s.email)),
+        permSelect(s.permission, async (v) => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'PUT', { permission: v }); toast('Updated'); } catch (e) { toast(e.message, true); } }),
+        h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/recipes/' + r.id + '/shares/' + s.userId, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Remove'))));
+
+      const emailIn = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'friend@example.com', value: emailVal, 'aria-label': 'Their email', oninput: (e) => { emailVal = e.target.value; } });
+      body.append(h('h3', null, 'Share with someone by email'),
+        h('p', { class: 'muted small-text' }, 'If they already have an account the recipe appears in their list straight away. If not, you get a link to send them.'),
+        emailIn,
+        h('div', { class: 'row' }, permSelect(emailPerm, (v) => { emailPerm = v; }),
+          h('button', { class: 'btn primary grow', type: 'button', onclick: async () => {
+            try {
+              const res = await api('/recipes/' + r.id + '/shares', 'POST', { email: emailVal.trim(), permission: emailPerm });
+              if (res.status === 'shared') { toast('Shared with ' + res.user.name); emailVal = ''; linkOut = null; draw(); return; }
+              linkOut = { url: inviteUrl(res.token), email: emailVal.trim(), perm: emailPerm };
+              emailVal = '';
+              draw();
+            } catch (e) { toast(e.message, true); }
+          } }, 'Share')));
+
+      body.append(h('h3', null, 'Or send a link (WhatsApp, email…)'),
+        h('div', { class: 'row' }, permSelect(linkPerm, (v) => { linkPerm = v; }),
+          h('button', { class: 'btn primary grow', type: 'button', onclick: async () => {
+            try {
+              const res = await api('/recipes/' + r.id + '/invites', 'POST', { permission: linkPerm });
+              linkOut = { url: inviteUrl(res.token), email: '', perm: linkPerm };
+              draw();
+            } catch (e) { toast(e.message, true); }
+          } }, 'Create link')));
+
+      if (linkOut) {
+        const msg = state.user.name + ' shared the recipe “' + r.title + '” with you on Recipe Planner (' + permLabel(linkOut.perm).toLowerCase() + ').';
+        body.append(h('p', null, h('b', null, 'Link ready (' + permLabel(linkOut.perm).toLowerCase() + ')')),
+          linkBlock(linkOut.url, msg, state.user.name + ' shared a recipe with you', linkOut.email));
+      }
+
+      if (info.invites.length) {
+        body.append(h('h3', null, 'Unused links'));
+        info.invites.forEach((iv) => body.append(h('div', { class: 'edit-row row between' },
+          h('div', { class: 'grow small-text' }, permLabel(iv.permission) + (iv.email ? ' · for ' + iv.email : '') + ' · expires ' + new Date(iv.expiresAt).toLocaleDateString()),
+          h('button', { class: 'btn small danger', type: 'button', onclick: async () => { try { await api('/invites/' + iv.id, 'DELETE'); draw(); } catch (e) { toast(e.message, true); } } }, 'Revoke'))));
+      }
+
+      body.append(h('button', { class: 'btn big', type: 'button', onclick: () => { close(); render(); } }, 'Done'));
+    }
+    draw();
+  }
+
   /* =============================== settings =============================== */
   function openSettings() {
     const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: async (e) => {
@@ -597,16 +747,75 @@
       if (!f) return;
       try {
         const data = JSON.parse(await f.text());
-        const res = await api('/import', 'POST', { recipes: data.recipes, mode: 'merge' });
+        const res = await api('/import', 'POST', { recipes: data.recipes });
         await loadAll();
-        toast('Imported. You now have ' + res.count + ' recipes.');
+        toast('Imported. You now own ' + res.count + ' recipes.');
         close();
         render();
       } catch (err) { toast('Import failed: ' + err.message, true); }
     } });
+
+    const nameIn = h('input', { type: 'text', value: state.user.name, maxlength: '60', 'aria-label': 'Your name' });
+    const pwBox = h('div', { class: 'stack' });
+    const inviteBox = h('div', { class: 'stack' });
+    const adminBox = h('div', { class: 'stack' });
+
+    function drawPw() {
+      pwBox.textContent = '';
+      pwBox.append(h('button', { class: 'btn big', type: 'button', onclick: () => {
+        pwBox.textContent = '';
+        const cur = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Current password', 'aria-label': 'Current password' });
+        const nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (10+ characters)', 'aria-label': 'New password' });
+        pwBox.append(cur, nw, h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
+          try { await api('/account/password', 'POST', { current: cur.value, password: nw.value }); toast('Password changed. Other devices were logged out.'); drawPw(); }
+          catch (e) { toast(e.message, true); }
+        } }, 'Save new password'));
+      } }, 'Change password'));
+    }
+    drawPw();
+
+    inviteBox.append(h('button', { class: 'btn big', type: 'button', onclick: async () => {
+      try {
+        const res = await api('/invites', 'POST');
+        inviteBox.textContent = '';
+        inviteBox.append(h('p', null, h('b', null, 'Invite link for a new person')),
+          linkBlock(inviteUrl(res.token), state.user.name + ' invited you to Recipe Planner.', state.user.name + ' invited you to Recipe Planner', ''));
+      } catch (e) { toast(e.message, true); }
+    } }, '✉ Invite someone to the app'));
+
+    async function drawAdmin() {
+      let users;
+      try { users = await api('/admin/users'); } catch (e) { return; }
+      adminBox.textContent = '';
+      adminBox.append(h('h3', null, 'People (' + users.length + ')'));
+      users.forEach((u) => adminBox.append(h('div', { class: 'edit-row' },
+        h('div', null, h('b', null, u.name), u.role === 'admin' ? ' (admin)' : '', h('div', { class: 'small-text muted' }, u.email + ' · ' + u.recipeCount + ' recipes')),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'btn small', type: 'button', onclick: async () => {
+            try {
+              const res = await api('/admin/users/' + u.id + '/reset', 'POST');
+              adminBox.append(h('p', null, h('b', null, 'Reset link for ' + res.name + ' (24 hours)')),
+                linkBlock(location.origin + '/#/reset/' + res.token, 'Use this link to set a new Recipe Planner password.', 'Reset your Recipe Planner password', u.email));
+            } catch (e) { toast(e.message, true); }
+          } }, 'Reset password'),
+          u.id !== state.user.id ? h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+            if (!confirm('Remove ' + u.name + '? Their recipes are moved to your account.')) return;
+            try { await api('/admin/users/' + u.id, 'DELETE'); toast('Removed'); drawAdmin(); } catch (e) { toast(e.message, true); }
+          } }, 'Remove') : null))));
+    }
+    if (state.user.role === 'admin') drawAdmin();
+
     const close = openSheet(h('div', { class: 'stack' },
-      h('h2', null, 'Settings & backup'),
-      h('a', { class: 'btn big', href: '/api/export', download: 'recipe-planner-backup.json' }, '⬇ Export backup (JSON)'),
+      h('h2', null, 'Account'),
+      h('div', { class: 'small-text muted' }, 'Signed in as ' + state.user.email),
+      h('div', { class: 'row' }, nameIn, h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try { const r = await api('/account', 'PUT', { name: nameIn.value }); state.user = r.user; toast('Name saved'); } catch (e) { toast(e.message, true); }
+      } }, 'Save')),
+      pwBox,
+      inviteBox,
+      adminBox,
+      h('h2', null, 'Backup'),
+      h('a', { class: 'btn big', href: '/api/export', download: 'recipe-planner-backup.json' }, '⬇ Export my recipes (JSON)'),
       h('button', { class: 'btn big', type: 'button', onclick: () => file.click() }, '⬆ Import backup (merge)'),
       file,
       h('button', { class: 'btn big', type: 'button', onclick: async () => {
@@ -618,8 +827,126 @@
           render();
         } catch (e) { toast(e.message, true); }
       } }, 'Restore starter recipes'),
-      h('p', { class: 'muted small-text' }, 'Tip: on your phone use “Add to Home Screen” to open this like an app. Data lives on your home server, so everyone using this address sees the same recipes and plan.'),
+      h('p', { class: 'muted small-text' }, 'Tip: on your phone use “Add to Home Screen” to open this like an app. Your recipes are private to your account until you share them.'),
+      h('button', { class: 'btn danger big', type: 'button', onclick: logout }, 'Log out'),
       h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Close')));
+  }
+
+  async function logout() {
+    try { await api('/logout', 'POST'); } catch (e) { /* ignore */ }
+    resetClientState();
+    $('#sheet-root').textContent = '';
+    document.body.classList.add('auth');
+    go('#/login');
+    render();
+  }
+
+  /* =============================== sign-in screens =============================== */
+  function authShell(app, title, subtitle, ...children) {
+    document.title = title + ' · Recipe Planner';
+    app.append(h('div', { class: 'auth-card' },
+      h('div', { class: 'big-emoji' }, '🍲'),
+      h('h1', null, title),
+      subtitle ? h('p', { class: 'muted' }, subtitle) : null,
+      children));
+  }
+
+  function field(label, input) { return h('label', { class: 'field' }, h('span', null, label), input); }
+
+  function onEnter(fn) { return (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } }; }
+
+  function afterAuth(user, recipeId) {
+    state.user = user;
+    state.setupRequired = false;
+    state.loaded = false;
+    let pending = null;
+    try { pending = sessionStorage.getItem('rp-invite'); sessionStorage.removeItem('rp-invite'); } catch (e) { /* ignore */ }
+    document.body.classList.remove('auth');
+    if (recipeId) go('#/recipe/' + recipeId);
+    else if (pending) go('#/invite/' + pending);
+    else go('#/recipes');
+    render();
+  }
+
+  function viewLogin(app) {
+    const email = h('input', { type: 'email', autocomplete: 'username', inputmode: 'email', autocapitalize: 'none', onkeydown: onEnter(submit) });
+    const pw = h('input', { type: 'password', autocomplete: 'current-password', onkeydown: onEnter(submit) });
+    const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    async function submit() {
+      err.hidden = true;
+      try { const res = await api('/login', 'POST', { email: email.value, password: pw.value }); afterAuth(res.user); }
+      catch (e) { err.textContent = e.message; err.hidden = false; }
+    }
+    authShell(app, 'Recipe Planner', 'Log in to see your recipes.',
+      field('Email', email), field('Password', pw), err,
+      h('button', { class: 'btn primary big', type: 'button', onclick: submit }, 'Log in'),
+      state.setupRequired ? h('a', { class: 'btn big', href: '#/register' }, 'Create the first account') : null,
+      h('p', { class: 'muted small-text' }, 'Forgot your password? Ask whoever runs this site for a reset link.'));
+  }
+
+  function viewRegister(app, token) {
+    const first = !token;
+    const name = h('input', { type: 'text', autocomplete: 'name', maxlength: '60' });
+    const email = h('input', { type: 'email', autocomplete: 'username', inputmode: 'email', autocapitalize: 'none' });
+    const pw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
+    const code = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'XXXX-XXXX-XXXX' });
+    const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    async function submit() {
+      err.hidden = true;
+      try {
+        const res = await api('/register', 'POST', { name: name.value, email: email.value, password: pw.value, setupCode: first ? code.value : undefined, invite: token });
+        afterAuth(res.user, res.recipeId);
+      } catch (e) { err.textContent = e.message; err.hidden = false; }
+    }
+    if (first && !state.setupRequired) { go('#/login'); return; }
+    authShell(app, first ? 'Create the first account' : 'Create your account',
+      first ? 'This account becomes the admin and owns all the starter recipes. You need the setup code from the server (see the README).' : 'You were invited to Recipe Planner.',
+      first ? field('Setup code', code) : null,
+      field('Your name', name), field('Email', email), field('Password', pw), err,
+      h('button', { class: 'btn primary big', type: 'button', onclick: submit }, 'Create account'),
+      h('a', { class: 'btn big', href: '#/login' }, 'I already have an account'));
+  }
+
+  async function viewInvite(app, token) {
+    let info;
+    try { info = await api('/invites/' + encodeURIComponent(token)); } catch (e) {
+      authShell(app, 'Link not valid', e.message, h('a', { class: 'btn primary big', href: '#/login' }, 'Go to log in'));
+      return;
+    }
+    const what = info.recipeTitle
+      ? info.inviter + ' wants to share “' + info.recipeTitle + '” with you (' + permLabel(info.permission).toLowerCase() + ').'
+      : info.inviter + ' invited you to join Recipe Planner.';
+    if (state.user) {
+      if (!info.recipeTitle) { authShell(app, 'You are already signed in', 'This link is for creating a new account.', h('a', { class: 'btn primary big', href: '#/recipes' }, 'Go to my recipes')); return; }
+      authShell(app, 'Accept shared recipe', what + ' You are signed in as ' + state.user.name + '.',
+        h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
+          try { const res = await api('/invites/' + encodeURIComponent(token) + '/accept', 'POST', {}); state.loaded = false; toast('Added to your recipes'); go('#/recipe/' + res.recipeId); }
+          catch (e) { toast(e.message, true); }
+        } }, 'Add to my recipes'),
+        h('a', { class: 'btn big', href: '#/recipes' }, 'Not now'));
+      return;
+    }
+    try { sessionStorage.setItem('rp-invite', token); } catch (e) { /* ignore */ }
+    authShell(app, 'You have been invited', what,
+      h('a', { class: 'btn primary big', href: '#/join/' + token }, 'Create an account'),
+      h('a', { class: 'btn big', href: '#/login' }, 'I already have an account'));
+  }
+
+  async function viewReset(app, token) {
+    let info;
+    try { info = await api('/reset/' + encodeURIComponent(token)); } catch (e) {
+      authShell(app, 'Link not valid', e.message, h('a', { class: 'btn primary big', href: '#/login' }, 'Go to log in'));
+      return;
+    }
+    const pw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
+    const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    async function submit() {
+      err.hidden = true;
+      try { await api('/reset/' + encodeURIComponent(token), 'POST', { password: pw.value }); toast('Password changed. Please log in.'); go('#/login'); }
+      catch (e) { err.textContent = e.message; err.hidden = false; }
+    }
+    authShell(app, 'Choose a new password', 'Hi ' + info.name + ', pick a new password.', field('New password', pw), err,
+      h('button', { class: 'btn primary big', type: 'button', onclick: submit }, 'Save password'));
   }
 
   /* =============================== cooking mode =============================== */
@@ -924,7 +1251,11 @@
   }
 
   /* =============================== router =============================== */
+  let sessionChecked = false;
+  let renderSeq = 0;
+
   async function render() {
+    const seq = ++renderSeq;
     const app = $('#app');
     const hash = location.hash.replace(/^#/, '') || '/recipes';
     const seg = hash.split('/').filter(Boolean);
@@ -932,17 +1263,49 @@
     app.textContent = '';
     window.scrollTo(0, 0);
 
-    if (!state.loaded) {
+    if (!sessionChecked) {
       app.append(h('p', { class: 'muted' }, 'Loading…'));
-      try { await loadAll(); } catch (e) {
+      try {
+        const s = await api('/session');
+        state.user = s.user; state.setupRequired = s.setupRequired; sessionChecked = true;
+      } catch (e) {
+        if (seq !== renderSeq) return;
         app.textContent = '';
         app.append(h('div', { class: 'empty' }, h('div', { class: 'big-emoji' }, '📡'),
           h('p', null, 'Could not reach the server: ' + e.message),
           h('button', { class: 'btn primary', type: 'button', onclick: render }, 'Try again')));
         return;
       }
+      if (seq !== renderSeq) return;
       app.textContent = '';
-      if ((location.hash.replace(/^#/, '') || '/recipes') !== hash) return; // route changed while loading (hashchange re-renders)
+    }
+
+    const authRoutes = ['login', 'register', 'join', 'invite', 'reset'];
+    const isAuthRoute = authRoutes.includes(seg[0]);
+    document.body.classList.toggle('auth', isAuthRoute || !state.user);
+
+    if (isAuthRoute) {
+      if (seg[0] === 'invite') return viewInvite(app, seg[1] || '');
+      if (seg[0] === 'reset') return viewReset(app, seg[1] || '');
+      if (state.user) { go('#/recipes'); return; }
+      if (seg[0] === 'join') return viewRegister(app, seg[1] || '');
+      if (seg[0] === 'register') return viewRegister(app, '');
+      return viewLogin(app);
+    }
+    if (!state.user) { go('#/login'); return; }
+
+    if (!state.loaded) {
+      app.append(h('p', { class: 'muted' }, 'Loading…'));
+      try { await loadAll(); } catch (e) {
+        if (seq !== renderSeq) return;
+        app.textContent = '';
+        app.append(h('div', { class: 'empty' }, h('div', { class: 'big-emoji' }, '📡'),
+          h('p', null, 'Could not reach the server: ' + e.message),
+          h('button', { class: 'btn primary', type: 'button', onclick: render }, 'Try again')));
+        return;
+      }
+      if (seq !== renderSeq) return;
+      app.textContent = '';
     }
 
     switch (seg[0]) {

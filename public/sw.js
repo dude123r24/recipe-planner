@@ -1,5 +1,5 @@
 /* Service worker: network-first so updates show immediately, cache fallback so the app opens offline. */
-const CACHE = 'recipe-planner-v1';
+const CACHE = 'recipe-planner-v2';
 const SHELL = ['/', '/app.js', '/lib.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,6 +19,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/api/')) return; // never cache private data
   e.respondWith(
     fetch(req)
       .then((res) => {

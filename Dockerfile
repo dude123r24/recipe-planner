@@ -5,6 +5,7 @@ WORKDIR /app
 COPY package.json server.js ./
 COPY public ./public
 COPY seed ./seed
+COPY scripts ./scripts
 # Run as the unprivileged "node" user; /data is the only writable place.
 RUN mkdir -p /data && chown node:node /data
 USER node

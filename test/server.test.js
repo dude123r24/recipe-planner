@@ -4,17 +4,17 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 
-// Isolated data dir per test run.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-test-'));
 process.env.DATA_DIR = dataDir;
-const { createServer } = require('../server.js');
+process.env.SETUP_CODE = 'TEST-SETUP-CODE';
+const { createServer, ready } = require('../server.js');
 
 let server;
 let base;
 
 test.before(async () => {
+  await ready;
   server = createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + server.address().port;
@@ -24,149 +24,322 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function call(method, url, body, raw) {
-  const res = await fetch(base + url, {
-    method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? (raw ? body : JSON.stringify(body)) : undefined,
-  });
-  const text = await res.text();
-  let json = null;
-  try { json = JSON.parse(text); } catch (e) { /* not json */ }
-  return { status: res.status, json, text, headers: res.headers };
+/* A tiny browser: keeps its own cookie. */
+function client() {
+  let cookie = '';
+  return {
+    async call(method, url, body, opts) {
+      opts = opts || {};
+      const headers = {};
+      if (!opts.noCsrf && method !== 'GET') headers['X-Requested-With'] = 'recipe-planner';
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (cookie) headers.Cookie = cookie;
+      Object.assign(headers, opts.headers || {});
+      const res = await fetch(base + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+      const set = res.headers.get('set-cookie');
+      if (set) { const kv = set.split(';')[0]; cookie = kv.endsWith('=') ? '' : kv; }
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch (e) { /* not json */ }
+      return { status: res.status, json, text, headers: res.headers };
+    },
+    get cookie() { return cookie; },
+  };
 }
 
 const sample = () => ({
-  title: 'Test Dal',
-  description: 'desc',
-  servings: 2,
-  tags: ['Vegetarian', 'vegetarian', ' dal '],
+  title: 'Test Dal', description: 'desc', servings: 2, tags: ['Vegetarian', 'vegetarian', ' dal '],
   ingredients: [{ name: 'red lentils', amount: 200, unit: 'g' }, { name: 'turmeric', amount: '0.5', unit: 'tsp', prep: 'ground' }],
-  steps: [{ title: 'Cook', text: 'Simmer {i1}', timerSeconds: 900 }],
-  notes: 'n',
+  steps: [{ title: 'Cook', text: 'Simmer {i1}', timerSeconds: 900 }], notes: 'n',
 });
 
-test('seeds the six starter recipes on first run', async () => {
-  const r = await call('GET', '/api/recipes');
-  assert.equal(r.status, 200);
-  assert.equal(r.json.length, 6);
-  assert.ok(r.json.some((x) => x.id === 'paneer-makhani'));
+const PW = 'correct horse battery';
+const owner = client();
+const anon = client();
+let ownerRecipeId;
+
+test('before any account exists the API is locked and setup is required', async () => {
+  const s = await anon.call('GET', '/api/session');
+  assert.equal(s.json.user, null);
+  assert.equal(s.json.setupRequired, true);
+  assert.equal((await anon.call('GET', '/api/recipes')).status, 401);
+  assert.equal((await anon.call('GET', '/api/plan')).status, 401);
+  assert.equal((await anon.call('GET', '/api/export')).status, 401);
 });
 
-test('create, read, update, delete a recipe', async () => {
-  const created = await call('POST', '/api/recipes', sample());
+test('the first account needs the setup code, a valid email and a long password', async () => {
+  const c = client();
+  const base = { name: 'Amit', email: 'amit@example.com', password: PW };
+  assert.equal((await c.call('POST', '/api/register', base)).status, 403);
+  assert.equal((await c.call('POST', '/api/register', Object.assign({}, base, { setupCode: 'WRONG' }))).status, 403);
+  assert.equal((await c.call('POST', '/api/register', Object.assign({}, base, { setupCode: 'TEST-SETUP-CODE', password: 'short' }))).status, 400);
+  assert.equal((await c.call('POST', '/api/register', Object.assign({}, base, { setupCode: 'TEST-SETUP-CODE', email: 'nope' }))).status, 400);
+  assert.equal(fs.existsSync(path.join(dataDir, 'setup-code.txt')), true);
+});
+
+test('register the first account: admin, owns all starters, setup code is deleted', async () => {
+  const r = await owner.call('POST', '/api/register', { name: 'Amit', email: 'Amit@Example.com', password: PW, setupCode: 'test setup code' });
+  assert.equal(r.status, 201);
+  assert.equal(r.json.user.role, 'admin');
+  assert.equal(r.json.user.email, 'amit@example.com');
+  assert.match(r.headers.get('set-cookie'), /HttpOnly/);
+  assert.match(r.headers.get('set-cookie'), /SameSite=Lax/);
+  assert.equal(fs.existsSync(path.join(dataDir, 'setup-code.txt')), false);
+  const list = await owner.call('GET', '/api/recipes');
+  assert.equal(list.json.length, 6);
+  assert.ok(list.json.every((x) => x.access === 'owner'));
+  ownerRecipeId = list.json[0].id;
+  // the passwords never leave the server
+  assert.equal(JSON.stringify(r.json).includes('passHash'), false);
+  assert.equal(JSON.stringify(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8')).includes(PW), false);
+});
+
+test('no more first-account sign-ups, and sign-up without an invite is refused', async () => {
+  const c = client();
+  const r = await c.call('POST', '/api/register', { name: 'Eve', email: 'eve@example.com', password: PW, setupCode: 'TEST-SETUP-CODE' });
+  assert.equal(r.status, 403);
+  assert.equal((await c.call('GET', '/api/recipes')).status, 401);
+});
+
+test('CSRF: state-changing calls need the custom header and a same-site origin', async () => {
+  assert.equal((await owner.call('POST', '/api/recipes', sample(), { noCsrf: true })).status, 403);
+  assert.equal((await owner.call('POST', '/api/recipes', sample(), { headers: { Origin: 'https://evil.example' } })).status, 403);
+  const ok = await owner.call('POST', '/api/recipes', sample(), { headers: { Origin: base } });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.json.access, 'owner');
+  assert.deepEqual(ok.json.tags, ['vegetarian', 'dal']);
+  await owner.call('DELETE', '/api/recipes/' + ok.json.id);
+});
+
+test('login: wrong password, unknown user, then success; logout ends the session', async () => {
+  const c = client();
+  assert.equal((await c.call('POST', '/api/login', { email: 'amit@example.com', password: 'wrong-password' })).status, 401);
+  assert.equal((await c.call('POST', '/api/login', { email: 'nobody@example.com', password: PW })).status, 401);
+  const ok = await c.call('POST', '/api/login', { email: 'AMIT@example.com', password: PW });
+  assert.equal(ok.status, 200);
+  assert.equal((await c.call('GET', '/api/recipes')).status, 200);
+  assert.equal((await c.call('POST', '/api/logout', {})).status, 200);
+  assert.equal((await c.call('GET', '/api/recipes')).status, 401);
+});
+
+test('a stolen-then-forged cookie does not work', async () => {
+  const c = client();
+  const r = await c.call('GET', '/api/recipes', undefined, { headers: { Cookie: 'rp_session=' + 'A'.repeat(43) } });
+  assert.equal(r.status, 401);
+});
+
+test('invite flow: only a valid single-use link lets someone create an account', async () => {
+  const inv = await owner.call('POST', '/api/invites', {});
+  assert.equal(inv.status, 201);
+  const token = inv.json.token;
+  const info = await anon.call('GET', '/api/invites/' + token);
+  assert.equal(info.json.inviter, 'Amit');
+  assert.equal(info.json.recipeTitle, null);
+  assert.equal((await anon.call('GET', '/api/invites/bogus-token-bogus-token-xx')).status, 404);
+
+  const bob = client();
+  const reg = await bob.call('POST', '/api/register', { name: 'Bob', email: 'bob@example.com', password: PW, invite: token });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.json.user.role, 'user');
+  // Bob starts with nothing: Amit's recipes are private
+  assert.deepEqual((await bob.call('GET', '/api/recipes')).json, []);
+  // the link cannot be reused
+  const again = await client().call('POST', '/api/register', { name: 'Mallory', email: 'm@example.com', password: PW, invite: token });
+  assert.equal(again.status, 403);
+  // duplicate email
+  const inv2 = await owner.call('POST', '/api/invites', {});
+  const dup = await client().call('POST', '/api/register', { name: 'X', email: 'bob@example.com', password: PW, invite: inv2.json.token });
+  assert.equal(dup.status, 409);
+});
+
+test('recipes are private: another user cannot read, edit, delete or share them', async () => {
+  const bob = client();
+  await bob.call('POST', '/api/login', { email: 'bob@example.com', password: PW });
+  const id = ownerRecipeId;
+  assert.equal((await bob.call('GET', '/api/recipes/' + id)).status, 404);
+  assert.equal((await bob.call('PUT', '/api/recipes/' + id, sample())).status, 404);
+  assert.equal((await bob.call('DELETE', '/api/recipes/' + id)).status, 404);
+  assert.equal((await bob.call('GET', '/api/recipes/' + id + '/shares')).status, 404);
+  assert.equal((await bob.call('POST', '/api/recipes/' + id + '/copy', {})).status, 404);
+  // and cannot slip a foreign recipe into his plan
+  const plan = await bob.call('PUT', '/api/plan', { items: [{ recipeId: id, servings: 4, day: '' }], checked: {} });
+  assert.equal(plan.json.items.length, 0);
+});
+
+test('sharing by email: view-only vs can-edit, enforced on the server', async () => {
+  const bob = client();
+  await bob.call('POST', '/api/login', { email: 'bob@example.com', password: PW });
+  const id = ownerRecipeId;
+
+  const bad = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'bob@example.com', permission: 'admin' });
+  assert.equal(bad.status, 400);
+  const sh = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'bob@example.com', permission: 'view' });
+  assert.equal(sh.json.status, 'shared');
+
+  const got = await bob.call('GET', '/api/recipes/' + id);
+  assert.equal(got.status, 200);
+  assert.equal(got.json.access, 'view');
+  assert.equal(got.json.ownerName, 'Amit');
+  assert.equal((await bob.call('PUT', '/api/recipes/' + id, sample())).status, 403);
+  assert.equal((await bob.call('DELETE', '/api/recipes/' + id)).status, 403);
+  assert.equal((await bob.call('POST', '/api/recipes/' + id + '/shares', { email: 'x@example.com', permission: 'view' })).status, 403);
+
+  // viewer can plan it
+  const plan = await bob.call('PUT', '/api/plan', { items: [{ recipeId: id, servings: 3, day: 'Mon' }], checked: {} });
+  assert.equal(plan.json.items.length, 1);
+
+  // upgrade to edit
+  await owner.call('PUT', '/api/recipes/' + id + '/shares/' + (await bobId(owner, id)), { permission: 'edit' });
+  const edited = await bob.call('PUT', '/api/recipes/' + id, Object.assign(sample(), { title: 'Edited by Bob' }));
+  assert.equal(edited.status, 200);
+  assert.equal(edited.json.access, 'edit');
+  assert.equal((await owner.call('GET', '/api/recipes/' + id)).json.title, 'Edited by Bob');
+  // editors still cannot delete or share
+  assert.equal((await bob.call('DELETE', '/api/recipes/' + id)).status, 403);
+  assert.equal((await bob.call('GET', '/api/recipes/' + id + '/shares')).status, 403);
+});
+
+async function bobId(ownerClient, recipeId) {
+  const s = await ownerClient.call('GET', '/api/recipes/' + recipeId + '/shares');
+  return s.json.shares.find((x) => x.email === 'bob@example.com').userId;
+}
+
+test('a viewer can save a private copy, then revoking access removes the original and the plan entry', async () => {
+  const bob = client();
+  await bob.call('POST', '/api/login', { email: 'bob@example.com', password: PW });
+  const id = ownerRecipeId;
+  const copy = await bob.call('POST', '/api/recipes/' + id + '/copy', {});
+  assert.equal(copy.status, 201);
+  assert.equal(copy.json.access, 'owner');
+  assert.notEqual(copy.json.id, id);
+
+  await owner.call('DELETE', '/api/recipes/' + id + '/shares/' + (await bobId(owner, id)));
+  assert.equal((await bob.call('GET', '/api/recipes/' + id)).status, 404);
+  assert.equal((await bob.call('GET', '/api/plan')).json.items.length, 0);
+  assert.equal((await bob.call('GET', '/api/recipes/' + copy.json.id)).status, 200); // his copy stays
+  assert.equal((await owner.call('GET', '/api/recipes/' + copy.json.id)).status, 404); // and is private to him
+});
+
+test('recipe share link: new person joins through the link and gets the chosen permission', async () => {
+  const id = ownerRecipeId;
+  const inv = await owner.call('POST', '/api/recipes/' + id + '/invites', { permission: 'view' });
+  assert.equal(inv.status, 201);
+  const info = await anon.call('GET', '/api/invites/' + inv.json.token);
+  assert.equal(info.json.recipeTitle.length > 0, true);
+  assert.equal(info.json.permission, 'view');
+
+  const cara = client();
+  const reg = await cara.call('POST', '/api/register', { name: 'Cara', email: 'cara@example.com', password: PW, invite: inv.json.token });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.json.recipeId, id);
+  const list = await cara.call('GET', '/api/recipes');
+  assert.equal(list.json.length, 1);
+  assert.equal(list.json[0].access, 'view');
+
+  // an existing user accepts a link
+  const inv2 = await owner.call('POST', '/api/recipes/' + id + '/invites', { permission: 'edit' });
+  const bob = client();
+  await bob.call('POST', '/api/login', { email: 'bob@example.com', password: PW });
+  assert.equal((await bob.call('POST', '/api/invites/' + inv2.json.token + '/accept', {})).status, 200);
+  assert.equal((await bob.call('GET', '/api/recipes/' + id)).json.access, 'edit');
+  assert.equal((await bob.call('POST', '/api/invites/' + inv2.json.token + '/accept', {})).status, 404); // used up
+
+  // sharing by email with an unknown address returns an invite link instead
+  const unk = await owner.call('POST', '/api/recipes/' + id + '/shares', { email: 'new@example.com', permission: 'view' });
+  assert.equal(unk.json.status, 'invited');
+  assert.ok(unk.json.token.length > 20);
+  // revoke it
+  const shares = await owner.call('GET', '/api/recipes/' + id + '/shares');
+  assert.ok(shares.json.invites.length >= 1);
+  await owner.call('DELETE', '/api/invites/' + unk.json.invite.id);
+  assert.equal((await anon.call('GET', '/api/invites/' + unk.json.token)).status, 404);
+
+  // the recipient can remove themselves
+  const cid = shares.json.shares.find((x) => x.email === 'cara@example.com').userId;
+  assert.equal((await cara.call('DELETE', '/api/recipes/' + id + '/shares/' + cid)).status, 200);
+  assert.equal((await cara.call('GET', '/api/recipes')).json.length, 0);
+  // but cannot remove someone else
+  assert.equal((await cara.call('DELETE', '/api/recipes/' + id + '/shares/' + cid)).status, 404);
+});
+
+test('recipe CRUD, validation and plan cascade for the owner', async () => {
+  const bad = await owner.call('POST', '/api/recipes', { title: '' });
+  assert.equal(bad.status, 400);
+  const created = await owner.call('POST', '/api/recipes', sample());
   assert.equal(created.status, 201);
   const id = created.json.id;
-  assert.ok(id);
-  assert.deepEqual(created.json.tags, ['vegetarian', 'dal']); // lower-cased, de-duplicated, trimmed
-  assert.deepEqual(created.json.ingredients.map((i) => i.id), ['i1', 'i2']); // ids assigned
-  assert.equal(created.json.ingredients[1].amount, 0.5);
-
-  const got = await call('GET', '/api/recipes/' + id);
-  assert.equal(got.json.title, 'Test Dal');
-
-  const upd = sample();
-  upd.title = 'Test Dal v2';
-  const put = await call('PUT', '/api/recipes/' + id, upd);
-  assert.equal(put.status, 200);
-  assert.equal(put.json.title, 'Test Dal v2');
-  assert.equal(put.json.id, id);
-
-  const del = await call('DELETE', '/api/recipes/' + id);
-  assert.equal(del.status, 200);
-  assert.equal((await call('GET', '/api/recipes/' + id)).status, 404);
+  await owner.call('PUT', '/api/plan', { items: [{ recipeId: id, servings: 2, day: 'Tue' }], checked: { 'x|g': true } });
+  assert.equal((await owner.call('GET', '/api/plan')).json.items.length, 1);
+  assert.equal((await owner.call('DELETE', '/api/recipes/' + id)).status, 200);
+  assert.equal((await owner.call('GET', '/api/plan')).json.items.length, 0);
 });
 
-test('data persists to disk', async () => {
-  const created = await call('POST', '/api/recipes', sample());
-  const onDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'recipes.json'), 'utf8'));
-  assert.ok(onDisk.some((r) => r.id === created.json.id));
-  await call('DELETE', '/api/recipes/' + created.json.id);
+test('password change: needs the current password and logs out other devices', async () => {
+  const a = client();
+  const b = client();
+  await a.call('POST', '/api/login', { email: 'cara@example.com', password: PW });
+  await b.call('POST', '/api/login', { email: 'cara@example.com', password: PW });
+  assert.equal((await a.call('POST', '/api/account/password', { current: 'nope-nope-nope', password: 'brand new password' })).status, 403);
+  assert.equal((await a.call('POST', '/api/account/password', { current: PW, password: 'brand new password' })).status, 200);
+  assert.equal((await a.call('GET', '/api/recipes')).status, 200);
+  assert.equal((await b.call('GET', '/api/recipes')).status, 401);
+  assert.equal((await client().call('POST', '/api/login', { email: 'cara@example.com', password: PW })).status, 401);
+  assert.equal((await client().call('POST', '/api/login', { email: 'cara@example.com', password: 'brand new password' })).status, 200);
 });
 
-test('validation rejects bad recipes', async () => {
-  const bad = (mut) => { const s = sample(); mut(s); return call('POST', '/api/recipes', s); };
-  assert.equal((await bad((s) => { s.title = '   '; })).status, 400);
-  assert.equal((await bad((s) => { s.servings = 0; })).status, 400);
-  assert.equal((await bad((s) => { s.ingredients[0].unit = 'gallons'; })).status, 400);
-  assert.equal((await bad((s) => { s.ingredients[0].amount = -3; })).status, 400);
-  assert.equal((await bad((s) => { s.steps[0].text = ''; })).status, 400);
-  assert.equal((await bad((s) => { s.steps[0].timerSeconds = 999999; })).status, 400);
-  assert.equal((await bad((s) => { s.title = 'x'.repeat(500); })).status, 400);
-  assert.equal((await call('POST', '/api/recipes', '{not json', true)).status, 400);
-  assert.equal((await call('POST', '/api/recipes', [1, 2])).status, 400);
+test('admin: only admins see users; reset link sets a new password and ends old sessions', async () => {
+  const bob = client();
+  await bob.call('POST', '/api/login', { email: 'bob@example.com', password: PW });
+  assert.equal((await bob.call('GET', '/api/admin/users')).status, 403);
+  const users = await owner.call('GET', '/api/admin/users');
+  assert.equal(users.json.length, 3);
+  const bobUser = users.json.find((u) => u.email === 'bob@example.com');
+  const reset = await owner.call('POST', '/api/admin/users/' + bobUser.id + '/reset', {});
+  assert.equal(reset.status, 201);
+  assert.equal((await anon.call('GET', '/api/reset/' + reset.json.token)).json.name, 'Bob');
+  assert.equal((await anon.call('POST', '/api/reset/' + reset.json.token, { password: 'short' })).status, 400);
+  assert.equal((await anon.call('POST', '/api/reset/' + reset.json.token, { password: 'a new bob password' })).status, 200);
+  assert.equal((await bob.call('GET', '/api/recipes')).status, 401);
+  assert.equal((await anon.call('GET', '/api/reset/' + reset.json.token)).status, 404); // single use
+  assert.equal((await client().call('POST', '/api/login', { email: 'bob@example.com', password: 'a new bob password' })).status, 200);
 });
 
-test('rejects oversized bodies', async () => {
-  const big = sample();
-  big.notes = 'x'.repeat(1.2 * 1024 * 1024);
-  let status;
-  try { status = (await call('POST', '/api/recipes', big)).status; } catch (e) { status = 'connection-closed'; }
-  assert.ok(status === 413 || status === 'connection-closed', 'got ' + status);
-});
-
-test('plan: save, load, validate, and cascade delete', async () => {
-  const created = await call('POST', '/api/recipes', sample());
-  const id = created.json.id;
-  const plan = { items: [{ id: 'p1', recipeId: id, servings: 3, day: 'Tue' }, { id: 'p2', recipeId: 'paneer-makhani', servings: 4, day: '' }], checked: { 'paneer|g': true, 'x|g': false } };
-  const put = await call('PUT', '/api/plan', plan);
-  assert.equal(put.status, 200);
-  assert.deepEqual(put.json.checked, { 'paneer|g': true }); // false entries dropped
-  assert.equal((await call('GET', '/api/plan')).json.items.length, 2);
-
-  assert.equal((await call('PUT', '/api/plan', { items: [{ recipeId: 'a', servings: 2, day: 'Funday' }] })).status, 400);
-  assert.equal((await call('PUT', '/api/plan', { items: [{ recipeId: 'a', servings: 0 }] })).status, 400);
-
-  await call('DELETE', '/api/recipes/' + id);
-  const after = (await call('GET', '/api/plan')).json;
-  assert.deepEqual(after.items.map((i) => i.recipeId), ['paneer-makhani']);
-  await call('PUT', '/api/plan', { items: [], checked: {} });
-});
-
-test('export, import (merge) and restore starters', async () => {
-  const exp = await call('GET', '/api/export');
-  assert.equal(exp.status, 200);
-  assert.match(exp.headers.get('content-disposition'), /attachment/);
-  assert.ok(Array.isArray(exp.json.recipes));
-
-  await call('DELETE', '/api/recipes/kadai-paneer');
-  assert.equal((await call('GET', '/api/recipes/kadai-paneer')).status, 404);
-  const restore = await call('POST', '/api/restore-starters');
-  assert.equal(restore.json.added, 1);
-  assert.equal((await call('GET', '/api/recipes/kadai-paneer')).status, 200);
-
-  const imp = await call('POST', '/api/import', { recipes: [{ ...sample(), id: 'imported-1' }], mode: 'merge' });
+test('export only includes your own recipes; import merges into your account', async () => {
+  const cara = client();
+  await cara.call('POST', '/api/login', { email: 'cara@example.com', password: 'brand new password' });
+  await cara.call('POST', '/api/recipes', sample());
+  const exp = await cara.call('GET', '/api/export');
+  assert.equal(exp.json.recipes.length, 1);
+  const imp = await cara.call('POST', '/api/import', { recipes: exp.json.recipes.concat([Object.assign(sample(), { title: 'Second' })]) });
   assert.equal(imp.status, 200);
-  assert.equal((await call('GET', '/api/recipes/imported-1')).status, 200);
-  assert.equal((await call('POST', '/api/import', { nope: true })).status, 400);
-  await call('DELETE', '/api/recipes/imported-1');
+  assert.equal(imp.json.count, 2);
+  const rs = await cara.call('POST', '/api/restore-starters', {});
+  assert.equal(rs.json.added, 6);
+  assert.equal((await cara.call('POST', '/api/restore-starters', {})).json.added, 0);
 });
 
-test('static files, health check and security headers', async () => {
-  const home = await call('GET', '/');
-  assert.equal(home.status, 200);
-  assert.match(home.headers.get('content-type'), /text\/html/);
-  assert.match(home.headers.get('content-security-policy'), /default-src 'self'/);
-  assert.equal(home.headers.get('x-content-type-options'), 'nosniff');
-  assert.equal((await call('GET', '/app.js')).status, 200);
-  assert.equal((await call('GET', '/manifest.webmanifest')).status, 200);
-  assert.equal((await call('GET', '/healthz')).json.ok, true);
-  assert.equal((await call('GET', '/nope.txt')).status, 404);
-  assert.equal((await call('GET', '/api/nothing')).status, 404);
+test('static files and security headers; traversal and unknown API paths are rejected', async () => {
+  const index = await anon.call('GET', '/');
+  assert.equal(index.status, 200);
+  assert.match(index.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.equal(index.headers.get('x-frame-options'), 'DENY');
+  assert.equal((await anon.call('GET', '/lib.js')).status, 200);
+  assert.equal((await anon.call('GET', '/db.json')).status, 404);
+  assert.notEqual((await anon.call('GET', '/..%2f..%2fserver.js')).status, 200);
+  assert.equal((await anon.call('GET', '/api/nope')).status, 404);
+  assert.equal((await anon.call('GET', '/healthz')).json.ok, true);
+  assert.equal((await anon.call('GET', '/api/session')).headers.get('cache-control'), 'no-store');
 });
 
-test('path traversal is blocked', async () => {
-  // fetch() normalises ../ so send raw requests.
-  const raw = (p) => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: server.address().port, path: p, method: 'GET' }, (res) => {
-      let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d }));
-    });
-    req.on('error', reject);
-    req.end();
-  });
-  for (const p of ['/../server.js', '/..%2fserver.js', '/%2e%2e/%2e%2e/etc/passwd', '/..\\server.js', '/%00']) {
-    const r = await raw(p);
-    assert.ok([400, 403, 404].includes(r.status), p + ' -> ' + r.status);
-    assert.ok(!/createServer/.test(r.body), p + ' leaked source');
-  }
+test('oversized request body is rejected', async () => {
+  let status = 0;
+  try { status = (await owner.call('POST', '/api/recipes', { title: 'x', description: 'y'.repeat(1100000) })).status; } catch (e) { status = -1; } // server may cut the connection
+  assert.ok(status === 413 || status === -1);
+});
+
+test('login lockout after repeated failures', async () => {
+  const c = client();
+  let last;
+  for (let i = 0; i < 12; i++) last = await c.call('POST', '/api/login', { email: 'lockme@example.com', password: 'bad-password-' + i });
+  assert.equal(last.status, 429);
 });

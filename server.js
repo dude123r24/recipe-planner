@@ -1,29 +1,45 @@
 'use strict';
 /*
  * Recipe Planner server. Zero dependencies (Node 18+).
- * - Serves the static web app from ./public
- * - JSON API for recipes and the weekly plan, stored as files in DATA_DIR
- * No login by design: run it on a trusted network (see README).
+ *  - Serves the static web app from ./public
+ *  - JSON API with accounts, sessions, per-user recipes, sharing (view / edit) and invite links
+ *  - Data lives in one JSON file (DATA_DIR/db.json), written atomically
  */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { promisify } = require('util');
 const { URL } = require('url');
 
+const scrypt = promisify(crypto.scrypt);
+
+/* ---------------- configuration ---------------- */
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_FILE = path.join(__dirname, 'seed', 'recipes.json');
-const RECIPES_FILE = path.join(DATA_DIR, 'recipes.json');
-const PLAN_FILE = path.join(DATA_DIR, 'plan.json');
-const MAX_BODY = 1024 * 1024; // 1 MB
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const SETUP_FILE = path.join(DATA_DIR, 'setup-code.txt');
+// Set TRUST_PROXY=1 only when the app sits behind a proxy you control (Cloudflare Tunnel, Caddy...).
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const COOKIE = 'rp_session';
+const MAX_BODY = 1024 * 1024;
+const DAY = 24 * 3600 * 1000;
+const SESSION_MS = 30 * DAY;
+const INVITE_MS = 14 * DAY;
+const RESET_MS = DAY;
 
 const UNITS = ['', 'g', 'kg', 'ml', 'l', 'tsp', 'tbsp', 'cup', 'pinch', 'handful'];
 const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const PERMS = ['view', 'edit'];
 
 /* ---------------- errors & validation ---------------- */
+class Reply { constructor(status, body, headers) { this.status = status; this.body = body; this.headers = headers; } }
+const reply = (status, body, headers) => new Reply(status, body, headers);
+
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -41,6 +57,19 @@ function num(v, min, max, field) {
   const n = Number(v);
   if (!isFinite(n) || n < min || n > max) throw new HttpError(400, field + ' must be a number between ' + min + ' and ' + max);
   return n;
+}
+
+function cleanEmail(v) {
+  const e = str(v, 120, 'Email', true).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new HttpError(400, 'Please enter a valid email address');
+  return e;
+}
+
+function cleanPassword(v) {
+  if (typeof v !== 'string') throw new HttpError(400, 'Password is required');
+  if (v.length < 10) throw new HttpError(400, 'Password must be at least 10 characters');
+  if (v.length > 200) throw new HttpError(400, 'Password is too long (max 200)');
+  return v;
 }
 
 function cleanRecipe(input, id) {
@@ -107,48 +136,176 @@ function cleanPlan(input) {
   const keys = Object.keys(checkedIn);
   if (keys.length > 1000) throw new HttpError(400, 'Too many checked items');
   const checked = {};
-  for (const k of keys) {
-    if (k.length <= 200 && checkedIn[k] === true) checked[k] = true;
-  }
+  for (const k of keys) if (k.length <= 200 && checkedIn[k] === true) checked[k] = true;
   return { items, checked };
 }
 
-/* ---------------- storage ---------------- */
-let recipes = [];
-let plan = { items: [], checked: {} };
-let writeChain = Promise.resolve();
+/* ---------------- crypto helpers ---------------- */
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const newToken = () => crypto.randomBytes(32).toString('base64url');
+const newId = () => crypto.randomUUID();
 
-function atomicWrite(file, data) {
-  // Serialise writes so concurrent requests can't interleave.
-  writeChain = writeChain.then(async () => {
-    const tmp = file + '.' + process.pid + '.tmp';
-    await fs.promises.writeFile(tmp, JSON.stringify(data, null, 2));
-    await fs.promises.rename(tmp, file);
-  });
-  return writeChain;
+const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+async function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const key = await scrypt(pw, salt, 64, SCRYPT);
+  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), key.toString('base64')].join('$');
 }
+
+async function verifyPassword(pw, stored) {
+  const parts = String(stored).split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const [, N, r, p, saltB64, keyB64] = parts;
+  const expected = Buffer.from(keyB64, 'base64');
+  const key = await scrypt(pw, Buffer.from(saltB64, 'base64'), expected.length, { N: +N, r: +r, p: +p, maxmem: 64 * 1024 * 1024 });
+  return key.length === expected.length && crypto.timingSafeEqual(key, expected);
+}
+
+function safeEqual(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+let DUMMY_HASH = null; // used so unknown emails take as long to reject as wrong passwords
+
+/* ---------------- rate limiting (in memory) ---------------- */
+function makeLimiter(max, windowMs) {
+  const hits = new Map();
+  const prune = (key) => {
+    const now = Date.now();
+    const arr = (hits.get(key) || []).filter((t) => t > now - windowMs);
+    if (arr.length) hits.set(key, arr); else hits.delete(key);
+    return arr;
+  };
+  return {
+    blocked: (key) => prune(key).length >= max,
+    add: (key) => { const arr = prune(key); arr.push(Date.now()); hits.set(key, arr); },
+    reset: (key) => hits.delete(key),
+    sweep: () => { for (const k of Array.from(hits.keys())) prune(k); },
+  };
+}
+
+const loginFails = makeLimiter(10, 15 * 60 * 1000);
+const registerHits = makeLimiter(10, 60 * 60 * 1000);
+const tokenLookups = makeLimiter(60, 10 * 60 * 1000);
+
+/* ---------------- database ---------------- */
+let db = null;
+let lastMtime = 0;
+let pending = 0;
+let chain = Promise.resolve();
+let setupCode = null;
 
 function readSeed() {
   return JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')).map((r) => cleanRecipe(r, r.id));
 }
 
-function loadData() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (fs.existsSync(RECIPES_FILE)) {
-    recipes = JSON.parse(fs.readFileSync(RECIPES_FILE, 'utf8'));
-  } else {
-    recipes = readSeed();
-    fs.writeFileSync(RECIPES_FILE, JSON.stringify(recipes, null, 2));
-  }
-  if (fs.existsSync(PLAN_FILE)) {
-    plan = cleanPlan(JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8')));
-  } else {
-    plan = { items: [], checked: {} };
-    fs.writeFileSync(PLAN_FILE, JSON.stringify(plan, null, 2));
-  }
+function emptyDb() {
+  return {
+    version: 2,
+    users: [],
+    // Starter recipes begin life unowned. The first account created claims them.
+    recipes: readSeed().map((r) => Object.assign(r, { ownerId: null, seedId: r.id, shares: [], updatedAt: new Date().toISOString() })),
+    plans: {},
+    sessions: [],
+    invites: [],
+    resets: [],
+  };
 }
 
-/* ---------------- http helpers ---------------- */
+function normaliseDb(d) {
+  d.users = d.users || [];
+  d.recipes = d.recipes || [];
+  d.recipes.forEach((r) => { r.shares = r.shares || []; });
+  d.plans = d.plans || {};
+  d.sessions = d.sessions || [];
+  d.invites = d.invites || [];
+  d.resets = d.resets || [];
+  return d;
+}
+
+function loadDb() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    const probe = path.join(DATA_DIR, '.write-test');
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+  } catch (e) {
+    throw new Error('Cannot write to DATA_DIR (' + DATA_DIR + '): ' + e.message +
+      '. If this is a Docker bind mount on Linux, run: sudo chown -R 1000:1000 ./data');
+  }
+  if (fs.existsSync(DB_FILE)) {
+    db = normaliseDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
+  } else {
+    db = emptyDb();
+    fs.writeFileSync(DB_FILE, JSON.stringify(db), { mode: 0o600 });
+  }
+  lastMtime = fs.statSync(DB_FILE).mtimeMs;
+  sweepExpired();
+}
+
+function persist() {
+  pending++;
+  chain = chain
+    .then(async () => {
+      const tmp = DB_FILE + '.' + process.pid + '.tmp';
+      await fs.promises.writeFile(tmp, JSON.stringify(db), { mode: 0o600 });
+      await fs.promises.rename(tmp, DB_FILE);
+      lastMtime = (await fs.promises.stat(DB_FILE)).mtimeMs;
+    })
+    .catch((e) => console.error('Failed to save data:', e))
+    .then(() => { pending--; });
+  return chain;
+}
+
+// The admin CLI edits db.json directly; pick that up without a restart.
+function reloadIfChanged() {
+  if (pending > 0) return;
+  try {
+    const m = fs.statSync(DB_FILE).mtimeMs;
+    if (m !== lastMtime) {
+      db = normaliseDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
+      lastMtime = m;
+    }
+  } catch (e) { /* keep serving from memory */ }
+}
+
+function sweepExpired() {
+  const now = Date.now();
+  const before = db.sessions.length + db.invites.length + db.resets.length;
+  db.sessions = db.sessions.filter((s) => s.expiresAt > now);
+  db.invites = db.invites.filter((i) => i.expiresAt > now);
+  db.resets = db.resets.filter((r) => r.expiresAt > now);
+  return before !== db.sessions.length + db.invites.length + db.resets.length;
+}
+
+function prepareSetupCode() {
+  if (db.users.length > 0) {
+    setupCode = null;
+    try { fs.unlinkSync(SETUP_FILE); } catch (e) { /* none */ }
+    return;
+  }
+  let code = (process.env.SETUP_CODE || '').trim();
+  if (code && code.replace(/[^A-Za-z0-9]/g, '').length < 8) {
+    console.warn('SETUP_CODE is shorter than 8 letters/digits; generating a random one instead.');
+    code = '';
+  }
+  if (!code) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(12);
+    const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    code = chars.slice(0, 4) + '-' + chars.slice(4, 8) + '-' + chars.slice(8, 12);
+  }
+  setupCode = code;
+  fs.writeFileSync(SETUP_FILE, code + '\n', { mode: 0o600 });
+  console.log('FIRST-TIME SETUP: open the site, choose "Create the first account" and enter setup code: ' + code);
+}
+
+const normCode = (s) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+
+/* ---------------- request helpers ---------------- */
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -161,23 +318,47 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const SECURITY_HEADERS = {
+const BASE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; " +
     "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
 
-function send(res, status, body, headers) {
-  const h = Object.assign({}, SECURITY_HEADERS, headers || {});
-  res.writeHead(status, h);
+function isHttps(req) {
+  if (req.socket && req.socket.encrypted) return true;
+  if (!TRUST_PROXY) return false;
+  if (String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https') return true;
+  return /"scheme"\s*:\s*"https"/.test(String(req.headers['cf-visitor'] || ''));
+}
+
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (cf) return String(cf).trim();
+    const xf = req.headers['x-forwarded-for'];
+    if (xf) return String(xf).split(',')[0].trim();
+  }
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+function headersFor(req, extra) {
+  const h = Object.assign({}, BASE_HEADERS, extra || {});
+  if (isHttps(req)) h['Strict-Transport-Security'] = 'max-age=31536000';
+  return h;
+}
+
+function send(req, res, status, body, extra) {
+  res.writeHead(status, headersFor(req, extra));
   res.end(body);
 }
 
-function sendJson(res, status, obj, extra) {
-  send(res, status, JSON.stringify(obj), Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, extra || {}));
+function sendJson(req, res, status, obj, extra) {
+  send(req, res, status, JSON.stringify(obj), Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, extra || {}));
 }
 
 function readBody(req) {
@@ -191,6 +372,7 @@ function readBody(req) {
     });
     req.on('end', () => {
       if (!chunks.length) return resolve(undefined);
+      if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return reject(new HttpError(415, 'Send JSON'));
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch (e) { reject(new HttpError(400, 'Invalid JSON')); }
     });
@@ -198,90 +380,497 @@ function readBody(req) {
   });
 }
 
-/* ---------------- API ---------------- */
+function getCookie(req, name) {
+  const h = req.headers.cookie;
+  if (!h) return null;
+  for (const part of h.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+function cookieHeader(req, token, maxAgeSec) {
+  const parts = [COOKIE + '=' + token, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=' + maxAgeSec];
+  if (isHttps(req)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+// Cross-site request forgery: every state-changing call needs our custom header (browsers only
+// let same-origin scripts add it) and, when the browser sends an Origin, it must be this site.
+function csrfCheck(req) {
+  if (req.headers['x-requested-with'] !== 'recipe-planner') throw new HttpError(403, 'Missing request header');
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let host;
+    try { host = new URL(origin).host; } catch (e) { throw new HttpError(403, 'Bad origin'); }
+    const allowed = new Set([req.headers.host]);
+    if (TRUST_PROXY && req.headers['x-forwarded-host']) allowed.add(String(req.headers['x-forwarded-host']).split(',')[0].trim());
+    if (PUBLIC_URL) { try { allowed.add(new URL(PUBLIC_URL).host); } catch (e) { /* ignore */ } }
+    if (!allowed.has(host)) throw new HttpError(403, 'Cross-site request blocked');
+  }
+}
+
+/* ---------------- domain helpers ---------------- */
+const userById = (id) => db.users.find((u) => u.id === id);
+const userByEmail = (e) => db.users.find((u) => u.email === e);
+const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
+
+function accessOf(user, recipe) {
+  if (recipe.ownerId === user.id) return 'owner';
+  const s = recipe.shares.find((x) => x.userId === user.id);
+  if (!s) return null;
+  return s.permission === 'edit' ? 'edit' : 'view';
+}
+
+function getRecipe(user, id, need) {
+  const recipe = db.recipes.find((r) => r.id === id);
+  const access = recipe ? accessOf(user, recipe) : null;
+  if (!recipe || !access) throw new HttpError(404, 'Recipe not found');
+  if (need === 'edit' && access === 'view') throw new HttpError(403, 'You only have view access to this recipe');
+  if (need === 'owner' && access !== 'owner') throw new HttpError(403, 'Only the owner can do this');
+  return { recipe, access };
+}
+
+function outRecipe(recipe, user) {
+  const owner = userById(recipe.ownerId);
+  const o = {
+    id: recipe.id, title: recipe.title, description: recipe.description, servings: recipe.servings,
+    tags: recipe.tags, ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes,
+    access: accessOf(user, recipe), ownerName: owner ? owner.name : 'Unknown',
+  };
+  if (o.access === 'owner') o.sharedCount = recipe.shares.length;
+  return o;
+}
+
+function planFor(user) {
+  const stored = db.plans[user.id] || { items: [], checked: {} };
+  const items = stored.items.filter((i) => {
+    const r = db.recipes.find((x) => x.id === i.recipeId);
+    return r && accessOf(user, r);
+  });
+  return { items, checked: stored.checked || {} };
+}
+
+function createSession(userId) {
+  const token = newToken();
+  const now = Date.now();
+  db.sessions.push({ id: sha256(token), userId, createdAt: now, lastSeen: now, expiresAt: now + SESSION_MS });
+  return token;
+}
+
+function currentUser(req) {
+  const token = getCookie(req, COOKIE);
+  if (!token) return null;
+  const sid = sha256(token);
+  const s = db.sessions.find((x) => x.id === sid);
+  if (!s || s.expiresAt < Date.now()) return null;
+  const user = userById(s.userId);
+  if (!user) return null;
+  req.session = s;
+  if (Date.now() - s.lastSeen > DAY) { // sliding expiry, saved at most once a day
+    s.lastSeen = Date.now();
+    s.expiresAt = Date.now() + SESSION_MS;
+    persist();
+  }
+  return user;
+}
+
+function findInvite(token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
+  const h = sha256(token);
+  const inv = db.invites.find((i) => i.tokenHash === h);
+  if (!inv || inv.usedBy || inv.expiresAt < Date.now()) return null;
+  return inv;
+}
+
+function addShare(recipe, userId, permission) {
+  const existing = recipe.shares.find((s) => s.userId === userId);
+  if (existing) {
+    if (permission === 'edit') existing.permission = 'edit';
+  } else {
+    if (recipe.shares.length >= 50) throw new HttpError(400, 'This recipe is already shared with 50 people');
+    recipe.shares.push({ userId, permission });
+  }
+}
+
+function makeInvite(user, recipeId, permission, email) {
+  const active = db.invites.filter((i) => i.createdBy === user.id && !i.usedBy && i.expiresAt > Date.now()).length;
+  if (active >= 50) throw new HttpError(400, 'You have too many unused invite links. Revoke some first.');
+  const token = newToken();
+  const inv = {
+    id: newId(), tokenHash: sha256(token), createdBy: user.id, recipeId: recipeId || null,
+    permission, email: email || null, createdAt: Date.now(), expiresAt: Date.now() + INVITE_MS, usedBy: null,
+  };
+  db.invites.push(inv);
+  return { token, invite: inv };
+}
+
+const invitePublic = (i) => ({ id: i.id, permission: i.permission, email: i.email, createdAt: i.createdAt, expiresAt: i.expiresAt });
+
+function cleanPerm(v) {
+  if (!PERMS.includes(v)) throw new HttpError(400, 'Permission must be "view" or "edit"');
+  return v;
+}
+
+function removeUserTraces(userId) {
+  db.sessions = db.sessions.filter((s) => s.userId !== userId);
+  db.recipes.forEach((r) => { r.shares = r.shares.filter((s) => s.userId !== userId); });
+  db.invites = db.invites.filter((i) => i.createdBy !== userId && i.usedBy !== userId);
+  db.resets = db.resets.filter((r) => r.userId !== userId);
+  delete db.plans[userId];
+}
+
+/* ---------------- routes ---------------- */
+const routes = [];
+function route(method, pattern, auth, fn) {
+  const keys = [];
+  const re = new RegExp('^' + pattern.replace(/:([a-zA-Z]+)/g, (m, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
+  routes.push({ method, re, keys, auth, fn });
+}
+
+/* --- session --- */
+route('GET', '/api/session', false, ({ user }) => ({
+  user: user ? publicUser(user) : null,
+  setupRequired: db.users.length === 0,
+}));
+
+route('POST', '/api/register', false, async ({ req, body }) => {
+  const ip = clientIp(req);
+  if (registerHits.blocked('ip:' + ip)) throw new HttpError(429, 'Too many sign-up attempts. Try again later.');
+  registerHits.add('ip:' + ip);
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Missing details');
+  const name = str(body.name, 60, 'Name', true);
+  const email = cleanEmail(body.email);
+  const password = cleanPassword(body.password);
+
+  const first = db.users.length === 0;
+  let invite = null;
+  if (first) {
+    if (!setupCode || !safeEqual(normCode(body.setupCode), normCode(setupCode))) throw new HttpError(403, 'That setup code is not right');
+  } else {
+    invite = findInvite(body.invite);
+    if (!invite) throw new HttpError(403, 'You need a valid invite link to create an account. Ask the person who invited you for a new one.');
+  }
+  if (userByEmail(email)) throw new HttpError(409, 'An account with that email already exists. Please log in instead.');
+
+  const user = { id: newId(), email, name, role: first ? 'admin' : 'user', passHash: await hashPassword(password), createdAt: Date.now() };
+  db.users.push(user);
+  if (first) {
+    db.recipes.forEach((r) => { if (!r.ownerId) r.ownerId = user.id; });
+    setupCode = null;
+    try { fs.unlinkSync(SETUP_FILE); } catch (e) { /* ignore */ }
+  } else {
+    const recipe = invite.recipeId && db.recipes.find((r) => r.id === invite.recipeId);
+    if (recipe && recipe.ownerId !== user.id) addShare(recipe, user.id, invite.permission);
+    invite.usedBy = user.id;
+  }
+  const token = createSession(user.id);
+  await persist();
+  return reply(201, { user: publicUser(user), recipeId: invite && invite.recipeId }, { 'Set-Cookie': cookieHeader(req, token, SESSION_MS / 1000) });
+});
+
+route('POST', '/api/login', false, async ({ req, body }) => {
+  if (!body || typeof body.email !== 'string' || typeof body.password !== 'string') throw new HttpError(400, 'Enter your email and password');
+  const email = body.email.trim().toLowerCase().slice(0, 120);
+  const ipKey = 'ip:' + clientIp(req);
+  const acctKey = 'acct:' + email;
+  if (loginFails.blocked(ipKey) || loginFails.blocked(acctKey)) throw new HttpError(429, 'Too many failed attempts. Please wait 15 minutes and try again.');
+  const user = userByEmail(email);
+  const ok = body.password.length <= 200 && await verifyPassword(body.password, user ? user.passHash : DUMMY_HASH) && !!user;
+  if (!ok) {
+    loginFails.add(ipKey);
+    loginFails.add(acctKey);
+    throw new HttpError(401, 'Incorrect email or password');
+  }
+  loginFails.reset(acctKey);
+  const token = createSession(user.id);
+  await persist();
+  return reply(200, { user: publicUser(user) }, { 'Set-Cookie': cookieHeader(req, token, SESSION_MS / 1000) });
+});
+
+route('POST', '/api/logout', true, async ({ req }) => {
+  db.sessions = db.sessions.filter((s) => s !== req.session);
+  await persist();
+  return reply(200, { ok: true }, { 'Set-Cookie': cookieHeader(req, '', 0) });
+});
+
+route('PUT', '/api/account', true, async ({ user, body }) => {
+  user.name = str(body && body.name, 60, 'Name', true);
+  await persist();
+  return { user: publicUser(user) };
+});
+
+route('POST', '/api/account/password', true, async ({ req, user, body }) => {
+  if (!body || typeof body.current !== 'string') throw new HttpError(400, 'Enter your current password');
+  const key = 'pw:' + user.id;
+  if (loginFails.blocked(key)) throw new HttpError(429, 'Too many attempts. Please wait 15 minutes.');
+  if (!(await verifyPassword(body.current, user.passHash))) { loginFails.add(key); throw new HttpError(403, 'Current password is incorrect'); }
+  user.passHash = await hashPassword(cleanPassword(body.password));
+  db.sessions = db.sessions.filter((s) => s.userId !== user.id || s === req.session); // log out other devices
+  await persist();
+  return { ok: true };
+});
+
+/* --- recipes --- */
+route('GET', '/api/recipes', true, ({ user }) =>
+  db.recipes.filter((r) => accessOf(user, r)).map((r) => outRecipe(r, user)));
+
+route('POST', '/api/recipes', true, async ({ user, body }) => {
+  if (db.recipes.filter((r) => r.ownerId === user.id).length >= 1000) throw new HttpError(400, 'Recipe limit reached');
+  const recipe = Object.assign(cleanRecipe(body, newId()), { ownerId: user.id, seedId: null, shares: [], updatedAt: new Date().toISOString() });
+  db.recipes.push(recipe);
+  await persist();
+  return reply(201, outRecipe(recipe, user));
+});
+
+route('GET', '/api/recipes/:id', true, ({ user, params }) => outRecipe(getRecipe(user, params.id).recipe, user));
+
+route('PUT', '/api/recipes/:id', true, async ({ user, params, body }) => {
+  const { recipe } = getRecipe(user, params.id, 'edit');
+  Object.assign(recipe, cleanRecipe(body, recipe.id), { updatedAt: new Date().toISOString() });
+  await persist();
+  return outRecipe(recipe, user);
+});
+
+route('DELETE', '/api/recipes/:id', true, async ({ user, params }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  db.recipes = db.recipes.filter((r) => r !== recipe);
+  db.invites = db.invites.filter((i) => i.recipeId !== recipe.id);
+  await persist();
+  return { ok: true };
+});
+
+route('POST', '/api/recipes/:id/copy', true, async ({ user, params }) => {
+  const { recipe } = getRecipe(user, params.id);
+  const copy = Object.assign(cleanRecipe(recipe, newId()), { ownerId: user.id, seedId: null, shares: [], updatedAt: new Date().toISOString() });
+  db.recipes.push(copy);
+  await persist();
+  return reply(201, outRecipe(copy, user));
+});
+
+/* --- sharing --- */
+route('GET', '/api/recipes/:id/shares', true, ({ user, params }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  return {
+    shares: recipe.shares.map((s) => { const u = userById(s.userId); return u ? { userId: u.id, name: u.name, email: u.email, permission: s.permission } : null; }).filter(Boolean),
+    invites: db.invites.filter((i) => i.recipeId === recipe.id && !i.usedBy && i.expiresAt > Date.now()).map(invitePublic),
+  };
+});
+
+route('POST', '/api/recipes/:id/shares', true, async ({ user, params, body }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  const email = cleanEmail(body && body.email);
+  const permission = cleanPerm(body && body.permission);
+  if (email === user.email) throw new HttpError(400, 'This is already your recipe');
+  const target = userByEmail(email);
+  if (target) {
+    addShare(recipe, target.id, permission);
+    await persist();
+    return { status: 'shared', user: { name: target.name, email: target.email }, permission: recipe.shares.find((s) => s.userId === target.id).permission };
+  }
+  const { token, invite } = makeInvite(user, recipe.id, permission, email);
+  await persist();
+  return { status: 'invited', token, invite: invitePublic(invite) };
+});
+
+route('PUT', '/api/recipes/:id/shares/:userId', true, async ({ user, params, body }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  const s = recipe.shares.find((x) => x.userId === params.userId);
+  if (!s) throw new HttpError(404, 'Not shared with that person');
+  s.permission = cleanPerm(body && body.permission);
+  await persist();
+  return { ok: true };
+});
+
+route('DELETE', '/api/recipes/:id/shares/:userId', true, async ({ user, params }) => {
+  const { recipe, access } = getRecipe(user, params.id);
+  if (access !== 'owner' && params.userId !== user.id) throw new HttpError(403, 'Only the owner can remove other people');
+  recipe.shares = recipe.shares.filter((s) => s.userId !== params.userId);
+  await persist();
+  return { ok: true };
+});
+
+route('POST', '/api/recipes/:id/invites', true, async ({ user, params, body }) => {
+  const { recipe } = getRecipe(user, params.id, 'owner');
+  const permission = cleanPerm(body && body.permission);
+  const email = body && body.email ? cleanEmail(body.email) : null;
+  const { token, invite } = makeInvite(user, recipe.id, permission, email);
+  await persist();
+  return reply(201, { token, invite: invitePublic(invite) });
+});
+
+route('POST', '/api/invites', true, async ({ user }) => {
+  const { token, invite } = makeInvite(user, null, 'view', null);
+  await persist();
+  return reply(201, { token, invite: invitePublic(invite) });
+});
+
+route('DELETE', '/api/invites/:id', true, async ({ user, params }) => {
+  const inv = db.invites.find((i) => i.id === params.id && (i.createdBy === user.id || user.role === 'admin'));
+  if (!inv) throw new HttpError(404, 'Invite not found');
+  db.invites = db.invites.filter((i) => i !== inv);
+  await persist();
+  return { ok: true };
+});
+
+route('GET', '/api/invites/:token', false, ({ req, params }) => {
+  const key = 'ip:' + clientIp(req);
+  if (tokenLookups.blocked(key)) throw new HttpError(429, 'Too many requests');
+  tokenLookups.add(key);
+  const inv = findInvite(params.token);
+  if (!inv) throw new HttpError(404, 'This invite link is no longer valid. Ask for a new one.');
+  const inviter = userById(inv.createdBy);
+  const recipe = inv.recipeId && db.recipes.find((r) => r.id === inv.recipeId);
+  if (inv.recipeId && !recipe) throw new HttpError(404, 'This recipe is no longer shared.');
+  return { inviter: inviter ? inviter.name : 'Someone', recipeTitle: recipe ? recipe.title : null, permission: inv.permission };
+});
+
+route('POST', '/api/invites/:token/accept', true, async ({ user, params }) => {
+  const inv = findInvite(params.token);
+  if (!inv) throw new HttpError(404, 'This invite link is no longer valid. Ask for a new one.');
+  if (!inv.recipeId) throw new HttpError(400, 'This link is for creating a new account, not for sharing a recipe.');
+  const recipe = db.recipes.find((r) => r.id === inv.recipeId);
+  if (!recipe) throw new HttpError(404, 'This recipe is no longer shared.');
+  if (recipe.ownerId === user.id) return { recipeId: recipe.id, access: 'owner' };
+  addShare(recipe, user.id, inv.permission);
+  inv.usedBy = user.id;
+  await persist();
+  return { recipeId: recipe.id, access: accessOf(user, recipe) };
+});
+
+/* --- plan --- */
+route('GET', '/api/plan', true, ({ user }) => planFor(user));
+
+route('PUT', '/api/plan', true, async ({ user, body }) => {
+  const plan = cleanPlan(body);
+  plan.items = plan.items.filter((i) => {
+    const r = db.recipes.find((x) => x.id === i.recipeId);
+    return r && accessOf(user, r);
+  });
+  db.plans[user.id] = plan;
+  await persist();
+  return plan;
+});
+
+/* --- backup / starters --- */
+route('GET', '/api/export', true, ({ user }) => reply(200,
+  { version: 2, exportedAt: new Date().toISOString(), recipes: db.recipes.filter((r) => r.ownerId === user.id).map((r) => outRecipe(r, user)), plan: planFor(user) },
+  { 'Content-Disposition': 'attachment; filename="recipe-planner-backup.json"' }));
+
+route('POST', '/api/import', true, async ({ user, body }) => {
+  if (!body || !Array.isArray(body.recipes)) throw new HttpError(400, 'Backup must contain a recipes list');
+  if (body.recipes.length > 500) throw new HttpError(400, 'Too many recipes');
+  const cleaned = body.recipes.map((r) => cleanRecipe(r, r && typeof r.id === 'string' ? r.id.slice(0, 80) : newId()));
+  for (const r of cleaned) {
+    const mine = db.recipes.find((x) => x.id === r.id && x.ownerId === user.id);
+    if (mine) { Object.assign(mine, r, { updatedAt: new Date().toISOString() }); continue; }
+    const taken = db.recipes.some((x) => x.id === r.id);
+    db.recipes.push(Object.assign(r, { id: taken ? newId() : r.id, ownerId: user.id, seedId: null, shares: [], updatedAt: new Date().toISOString() }));
+  }
+  await persist();
+  return { ok: true, count: db.recipes.filter((r) => r.ownerId === user.id).length };
+});
+
+route('POST', '/api/restore-starters', true, async ({ user }) => {
+  let added = 0;
+  for (const s of readSeed()) {
+    if (db.recipes.some((r) => r.ownerId === user.id && r.seedId === s.id)) continue;
+    db.recipes.push(Object.assign(s, { id: newId(), ownerId: user.id, seedId: s.id, shares: [], updatedAt: new Date().toISOString() }));
+    added++;
+  }
+  await persist();
+  return { ok: true, added };
+});
+
+/* --- admin & password reset --- */
+route('GET', '/api/admin/users', 'admin', () =>
+  db.users.map((u) => Object.assign(publicUser(u), { createdAt: u.createdAt, recipeCount: db.recipes.filter((r) => r.ownerId === u.id).length })));
+
+route('POST', '/api/admin/users/:id/reset', 'admin', async ({ user, params }) => {
+  const target = userById(params.id);
+  if (!target) throw new HttpError(404, 'User not found');
+  db.resets = db.resets.filter((r) => r.userId !== target.id);
+  const token = newToken();
+  db.resets.push({ id: newId(), tokenHash: sha256(token), userId: target.id, createdBy: user.id, expiresAt: Date.now() + RESET_MS });
+  await persist();
+  return reply(201, { token, name: target.name, expiresAt: Date.now() + RESET_MS });
+});
+
+route('DELETE', '/api/admin/users/:id', 'admin', async ({ user, params }) => {
+  const target = userById(params.id);
+  if (!target) throw new HttpError(404, 'User not found');
+  if (target.id === user.id) throw new HttpError(400, 'You cannot remove your own account');
+  db.recipes.forEach((r) => { if (r.ownerId === target.id) r.ownerId = user.id; }); // recipes are kept, handed to you
+  removeUserTraces(target.id);
+  db.users = db.users.filter((u) => u !== target);
+  await persist();
+  return { ok: true };
+});
+
+function findReset(token) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
+  const h = sha256(token);
+  const r = db.resets.find((x) => x.tokenHash === h && x.expiresAt > Date.now());
+  return r || null;
+}
+
+route('GET', '/api/reset/:token', false, ({ req, params }) => {
+  const key = 'ip:' + clientIp(req);
+  if (tokenLookups.blocked(key)) throw new HttpError(429, 'Too many requests');
+  tokenLookups.add(key);
+  const r = findReset(params.token);
+  const u = r && userById(r.userId);
+  if (!u) throw new HttpError(404, 'This reset link has expired. Ask for a new one.');
+  return { name: u.name };
+});
+
+route('POST', '/api/reset/:token', false, async ({ req, params, body }) => {
+  const key = 'ip:' + clientIp(req);
+  if (tokenLookups.blocked(key)) throw new HttpError(429, 'Too many requests');
+  tokenLookups.add(key);
+  const r = findReset(params.token);
+  const u = r && userById(r.userId);
+  if (!u) throw new HttpError(404, 'This reset link has expired. Ask for a new one.');
+  u.passHash = await hashPassword(cleanPassword(body && body.password));
+  db.sessions = db.sessions.filter((s) => s.userId !== u.id);
+  db.resets = db.resets.filter((x) => x !== r);
+  loginFails.reset('acct:' + u.email);
+  await persist();
+  return { ok: true };
+});
+
+/* ---------------- API dispatcher ---------------- */
 async function handleApi(req, res, pathname) {
+  reloadIfChanged();
   const method = req.method;
-  const parts = pathname.split('/').filter(Boolean); // ['api', ...]
-  const [, resource, rid] = parts;
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) throw new HttpError(405, 'Method not allowed');
+  if (method !== 'GET') csrfCheck(req);
 
-  if (resource === 'recipes' && !rid) {
-    if (method === 'GET') return sendJson(res, 200, recipes);
-    if (method === 'POST') {
-      const body = await readBody(req);
-      const recipe = cleanRecipe(body, crypto.randomUUID());
-      recipes.push(recipe);
-      await atomicWrite(RECIPES_FILE, recipes);
-      return sendJson(res, 201, recipe);
-    }
-    throw new HttpError(405, 'Method not allowed');
-  }
-
-  if (resource === 'recipes' && rid) {
-    const idx = recipes.findIndex((r) => r.id === rid);
-    if (method === 'GET') {
-      if (idx < 0) throw new HttpError(404, 'Recipe not found');
-      return sendJson(res, 200, recipes[idx]);
-    }
-    if (method === 'PUT') {
-      if (idx < 0) throw new HttpError(404, 'Recipe not found');
-      const body = await readBody(req);
-      recipes[idx] = cleanRecipe(body, rid);
-      await atomicWrite(RECIPES_FILE, recipes);
-      return sendJson(res, 200, recipes[idx]);
-    }
-    if (method === 'DELETE') {
-      if (idx < 0) throw new HttpError(404, 'Recipe not found');
-      recipes.splice(idx, 1);
-      // Drop deleted recipe from the plan too.
-      plan = { items: plan.items.filter((i) => i.recipeId !== rid), checked: plan.checked };
-      await atomicWrite(RECIPES_FILE, recipes);
-      await atomicWrite(PLAN_FILE, plan);
-      return sendJson(res, 200, { ok: true });
-    }
-    throw new HttpError(405, 'Method not allowed');
-  }
-
-  if (resource === 'plan' && !rid) {
-    if (method === 'GET') return sendJson(res, 200, plan);
-    if (method === 'PUT') {
-      plan = cleanPlan(await readBody(req));
-      await atomicWrite(PLAN_FILE, plan);
-      return sendJson(res, 200, plan);
-    }
-    throw new HttpError(405, 'Method not allowed');
-  }
-
-  if (resource === 'export' && method === 'GET') {
-    return sendJson(res, 200, { version: 1, exportedAt: new Date().toISOString(), recipes, plan }, {
-      'Content-Disposition': 'attachment; filename="recipe-planner-backup.json"',
+  let matched = null;
+  let params = {};
+  let pathMatched = false;
+  for (const r of routes) {
+    const m = r.re.exec(pathname);
+    if (!m) continue;
+    pathMatched = true;
+    if (r.method !== method) continue;
+    matched = r;
+    r.keys.forEach((k, i) => {
+      try { params[k] = decodeURIComponent(m[i + 1]); } catch (e) { throw new HttpError(400, 'Bad path'); }
     });
+    break;
   }
+  if (!matched) throw new HttpError(pathMatched ? 405 : 404, pathMatched ? 'Method not allowed' : 'Not found');
 
-  if (resource === 'import' && method === 'POST') {
-    const body = await readBody(req);
-    if (!body || !Array.isArray(body.recipes)) throw new HttpError(400, 'Backup must contain a recipes list');
-    if (body.recipes.length > 500) throw new HttpError(400, 'Too many recipes');
-    const mode = body.mode === 'replace' ? 'replace' : 'merge';
-    const cleaned = body.recipes.map((r) => cleanRecipe(r, typeof r.id === 'string' && r.id ? r.id.slice(0, 80) : crypto.randomUUID()));
-    if (mode === 'replace') recipes = cleaned;
-    else for (const r of cleaned) {
-      const i = recipes.findIndex((x) => x.id === r.id);
-      if (i >= 0) recipes[i] = r; else recipes.push(r);
-    }
-    await atomicWrite(RECIPES_FILE, recipes);
-    return sendJson(res, 200, { ok: true, count: recipes.length });
-  }
+  const user = currentUser(req);
+  if (matched.auth && !user) throw new HttpError(401, 'Please log in');
+  if (matched.auth === 'admin' && user.role !== 'admin') throw new HttpError(403, 'Admins only');
 
-  if (resource === 'restore-starters' && method === 'POST') {
-    let added = 0;
-    for (const r of readSeed()) {
-      if (!recipes.some((x) => x.id === r.id)) { recipes.push(r); added++; }
-    }
-    await atomicWrite(RECIPES_FILE, recipes);
-    return sendJson(res, 200, { ok: true, added });
-  }
-
-  throw new HttpError(404, 'Not found');
+  const body = method === 'POST' || method === 'PUT' ? await readBody(req) : undefined;
+  const result = await matched.fn({ req, res, user, params, body });
+  if (result instanceof Reply) return sendJson(req, res, result.status, result.body, result.headers);
+  return sendJson(req, res, 200, result);
 }
 
 /* ---------------- static files ---------------- */
@@ -296,43 +885,54 @@ function serveStatic(req, res, pathname) {
   let stat;
   try { stat = fs.statSync(file); } catch (e) { throw new HttpError(404, 'Not found'); }
   if (!stat.isFile()) throw new HttpError(404, 'Not found');
-  const ext = path.extname(file).toLowerCase();
-  const type = MIME[ext] || 'application/octet-stream';
-  // No long caching: the app is small and we want updates to show immediately.
-  const headers = { 'Content-Type': type, 'Content-Length': stat.size, 'Cache-Control': 'no-cache' };
-  if (req.method === 'HEAD') return send(res, 200, undefined, headers);
-  res.writeHead(200, Object.assign({}, SECURITY_HEADERS, headers));
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const headers = headersFor(req, { 'Content-Type': type, 'Content-Length': stat.size, 'Cache-Control': 'no-cache' });
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
 
 /* ---------------- server ---------------- */
 async function handler(req, res) {
   try {
-    const url = new URL(req.url, 'http://localhost');
-    const pathname = url.pathname;
-    if (pathname === '/healthz') return sendJson(res, 200, { ok: true });
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (pathname === '/healthz') return sendJson(req, res, 200, { ok: true });
     if (pathname.startsWith('/api/')) return await handleApi(req, res, pathname);
     return serveStatic(req, res, pathname);
   } catch (err) {
-    if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
+    if (err instanceof HttpError) return sendJson(req, res, err.status, { error: err.message });
     console.error('Unhandled error:', err);
-    return sendJson(res, 500, { error: 'Server error' });
+    return sendJson(req, res, 500, { error: 'Server error' });
   }
 }
 
 function createServer() {
-  loadData();
-  return http.createServer(handler);
+  loadDb();
+  prepareSetupCode();
+  const timer = setInterval(() => {
+    loginFails.sweep(); registerHits.sweep(); tokenLookups.sweep();
+    if (sweepExpired()) persist();
+  }, 10 * 60 * 1000);
+  timer.unref();
+  const server = http.createServer(handler);
+  server.requestTimeout = 30000;
+  server.headersTimeout = 15000;
+  return server;
 }
+
+// Computed once, before serving: a hash to compare against when the email is unknown.
+const ready = hashPassword(crypto.randomBytes(12).toString('hex')).then((h) => { DUMMY_HASH = h; });
 
 if (require.main === module) {
-  const server = createServer();
-  server.listen(PORT, HOST, () => {
-    console.log('Recipe Planner running on http://' + HOST + ':' + PORT + '  (data: ' + DATA_DIR + ')');
-  });
-  const stop = () => server.close(() => process.exit(0));
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  ready.then(() => {
+    const server = createServer();
+    server.listen(PORT, HOST, () => {
+      console.log('Recipe Planner running on http://' + HOST + ':' + PORT + '  (data: ' + DATA_DIR + ')' + (TRUST_PROXY ? '  [behind proxy]' : ''));
+    });
+    const stop = () => server.close(() => process.exit(0));
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
+  }).catch((e) => { console.error(e.message || e); process.exit(1); });
 }
 
-module.exports = { createServer, cleanRecipe, cleanPlan };
+module.exports = { createServer, ready, cleanRecipe, cleanPlan };
