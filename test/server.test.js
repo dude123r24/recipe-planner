@@ -87,7 +87,7 @@ test('register the first account: admin, owns all starters, setup code is delete
   assert.match(r.headers.get('set-cookie'), /SameSite=Lax/);
   assert.equal(fs.existsSync(path.join(dataDir, 'setup-code.txt')), false);
   const list = await owner.call('GET', '/api/recipes');
-  assert.equal(list.json.length, 6);
+  assert.equal(list.json.length, 11);
   assert.ok(list.json.every((x) => x.access === 'owner'));
   ownerRecipeId = list.json[0].id;
   // the passwords never leave the server
@@ -328,7 +328,7 @@ test('export only includes your own recipes; import merges into your account', a
   assert.equal(imp.status, 200);
   assert.equal(imp.json.count, 2);
   const rs = await cara.call('POST', '/api/restore-starters', {});
-  assert.equal(rs.json.added, 6);
+  assert.equal(rs.json.added, 11);
   assert.equal((await cara.call('POST', '/api/restore-starters', {})).json.added, 0);
 });
 
@@ -433,4 +433,18 @@ test('plan saves and validates ad-hoc extra shopping items', async () => {
   const got = await owner.call('GET', '/api/plan');
   assert.equal(got.json.extras[0].name, 'Sourdough bread');
   assert.equal((await owner.call('PUT', '/api/plan', { items: [], checked: {}, extras: [{ id: 'e2', name: '' }] })).status, 400);
+});
+
+test('local photo upload and paste-text import endpoints validate input', async () => {
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=';
+  const up = await owner.call('POST', '/api/photos', { dataUrl: tinyPng });
+  assert.equal(up.status, 201);
+  assert.match(up.json.url, /^\/api\/photos\/[a-f0-9-]{36}\.png$/);
+  const rec = await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: up.json.url }));
+  assert.equal(rec.status, 201);
+  assert.equal(rec.json.image, up.json.url);
+  assert.equal((await owner.call('POST', '/api/photos', { dataUrl: 'data:text/plain;base64,aGk=' })).status, 400);
+  const txt = await owner.call('POST', '/api/import/text', { text: '100g pasta, 2 cloves garlic, boil pasta and toss in olive oil' });
+  assert.equal(txt.status, 422);
+  assert.match(txt.json.error, /Settings/);
 });

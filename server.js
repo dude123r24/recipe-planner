@@ -114,15 +114,17 @@ function cleanRecipe(input, id) {
     };
   });
 
-  return { id, title, description, servings, tags, ingredients, steps, notes, image: cleanUrl(input.image, 'Image link'), source: cleanUrl(input.source, 'Source link') };
+  return { id, title, description, servings, tags, ingredients, steps, notes, image: cleanUrl(input.image, 'Image link', true), source: cleanUrl(input.source, 'Source link') };
 }
 
 /* An optional https link (dish photo, page the recipe came from). Plain http is upgraded, since the app runs on https. */
-function cleanUrl(v, label) {
+function cleanUrl(v, label, allowLocalPhoto) {
   if (v === undefined || v === null || v === '') return '';
   if (typeof v !== 'string' || v.length > 1000) throw new HttpError(400, label + ' is too long');
+  const trimmed = v.trim();
+  if (allowLocalPhoto && /^\/api\/photos\/[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$/.test(trimmed)) return trimmed;
   let u;
-  try { u = new URL(v.trim()); } catch (e) { throw new HttpError(400, label + ' must be a full web address'); }
+  try { u = new URL(trimmed); } catch (e) { throw new HttpError(400, label + ' must be a full web address'); }
   if (u.protocol === 'http:') u.protocol = 'https:';
   if (u.protocol !== 'https:') throw new HttpError(400, label + ' must start with https://');
   return u.toString();
@@ -337,6 +339,9 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -912,6 +917,40 @@ route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(asyn
   return importer.generateRecipe(aiConfigOf(user), name, body && body.servings);
 }));
 
+route('POST', '/api/import/text', true, async ({ user, body }) => runImport(async () => {
+  const text = str(body && body.text, 40000, 'Recipe text', true);
+  const source = cleanUrl(body && body.source, 'Source link');
+  importLimit(user);
+  return importer.importFromText(text, aiConfigOf(user), source);
+}));
+
+/* --- local dish photo uploads --- */
+const PHOTOS_DIR = path.join(DATA_DIR, 'photos');
+const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+route('POST', '/api/photos', true, async ({ body }) => {
+  const raw = body && typeof body.dataUrl === 'string' ? body.dataUrl : '';
+  const m = raw.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new HttpError(400, 'Photo must be a JPEG, PNG, or WebP image');
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length || buf.length > 512 * 1024) throw new HttpError(413, 'Photo must be under 500 KB');
+  const ext = PHOTO_MIMES[m[1]];
+  const name = newId() + '.' + ext;
+  fs.mkdirSync(PHOTOS_DIR, { recursive: true });
+  fs.writeFileSync(path.join(PHOTOS_DIR, name), buf);
+  return reply(201, { url: '/api/photos/' + name });
+});
+
+route('GET', '/api/photos/:name', false, ({ req, res, params }) => {
+  if (!/^[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$/.test(params.name)) throw new HttpError(404, 'Not found');
+  const file = path.join(PHOTOS_DIR, params.name);
+  let stat;
+  try { stat = fs.statSync(file); } catch (e) { throw new HttpError(404, 'Not found'); }
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, headersFor(req, { 'Content-Type': type, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=31536000, immutable' }));
+  fs.createReadStream(file).pipe(res);
+  return reply(200, null);
+});
+
 /* --- plan --- */
 route('GET', '/api/plan', true, ({ user }) => planFor(user));
 
@@ -1042,6 +1081,7 @@ async function handleApi(req, res, pathname) {
 
   const body = method === 'POST' || method === 'PUT' ? await readBody(req) : undefined;
   const result = await matched.fn({ req, res, user, params, body });
+  if (res.headersSent) return;
   if (result instanceof Reply) return sendJson(req, res, result.status, result.body, result.headers);
   return sendJson(req, res, 200, result);
 }

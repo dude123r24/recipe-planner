@@ -552,8 +552,24 @@
           h('label', { class: 'field grow' }, h('span', null, 'Tags (comma separated)'),
             h('input', { type: 'text', value: tagsText, placeholder: 'vegetarian, curry', oninput: (e) => { tagsText = e.target.value; dirty = true; } }))),
         draft.image ? h('img', { class: 'edit-photo mt-12', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
-        h('label', { class: 'field' }, h('span', null, 'Photo link (optional)'),
-          h('input', { type: 'url', value: draft.image || '', placeholder: 'https://…jpg', onchange: (e) => { draft.image = e.target.value.trim(); dirty = true; draw(); } })));
+        h('label', { class: 'field' }, h('span', null, 'Photo (link or upload)'),
+          h('div', { class: 'row' },
+            h('input', { type: 'url', class: 'grow', value: draft.image || '', placeholder: 'https://…jpg', onchange: (e) => { draft.image = e.target.value.trim(); dirty = true; draw(); } }),
+            (() => {
+              const fin = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true, onchange: async (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                try {
+                  const dataUrl = await compressPhoto(file);
+                  const res = await api('/photos', 'POST', { dataUrl });
+                  draft.image = res.url;
+                  dirty = true;
+                  draw();
+                  toast('Photo uploaded');
+                } catch (err) { toast(err.message, true); }
+              } });
+              return h('span', null, fin, h('button', { class: 'btn', type: 'button', onclick: () => fin.click() }, icon('upload'), 'Upload'));
+            })())));
 
       append(form, h('h2', null, 'Ingredients'));
       draft.ingredients.forEach((ing, i) => {
@@ -657,47 +673,81 @@
     draw();
   }
 
-  /* "Start from" panel on a new recipe: a web link, or just a dish name for the AI to write up. */
+  function compressPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read photo'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Unsupported image file'));
+        img.onload = () => {
+          const maxW = 1200;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* "Start from" panel on a new recipe: web/YouTube link, pasted caption/text, or dish name. */
   function importPanel(onResult) {
     let mode = 'url';
+    let lastUrl = '';
     const wrap = h('div', { class: 'card import-card' });
     function draw() {
       wrap.textContent = '';
-      const input = h('input', mode === 'url'
-        ? { type: 'url', inputmode: 'url', placeholder: 'https://… recipe page', 'aria-label': 'Recipe web address', autocomplete: 'off' }
-        : { type: 'text', placeholder: 'e.g. Butter chicken, Tiramisu', 'aria-label': 'Dish name', maxlength: '120', autocomplete: 'off' });
+      const input = mode === 'url'
+        ? h('input', { type: 'url', inputmode: 'url', value: lastUrl, placeholder: 'https://… recipe, YouTube or Shorts link', 'aria-label': 'Recipe web address', autocomplete: 'off' })
+        : mode === 'text'
+          ? h('textarea', { rows: 4, placeholder: 'Paste an Instagram/TikTok caption, transcript, or copied recipe', 'aria-label': 'Recipe text' })
+          : h('input', { type: 'text', placeholder: 'e.g. Chilli paneer, Gobi manchurian', 'aria-label': 'Dish name', maxlength: '120', autocomplete: 'off' });
       const status = h('p', { class: 'small-text muted', 'aria-live': 'polite' },
-        mode === 'url' ? 'Imports ingredients, servings, steps and photo'
-          : 'Writes a recipe from a dish name using your AI provider in Settings');
-      const btn = h('button', { class: 'btn primary', type: 'submit' }, mode === 'url' ? 'Import' : 'Write recipe');
+        mode === 'url' ? 'Imports webpages, YouTube, and YouTube Shorts (Gemini key needed for video)'
+          : mode === 'text' ? 'Paste a caption or transcript from Instagram, TikTok, or any message'
+            : 'Writes a recipe from a dish name using your AI provider in Settings');
+      const btn = h('button', { class: 'btn primary', type: 'submit' },
+        mode === 'url' ? 'Import' : mode === 'text' ? 'Extract recipe' : 'Write recipe');
       async function run(e, forceAi) {
         if (e) e.preventDefault();
         const v = input.value.trim();
         if (!v) { input.focus(); return; }
+        if (mode === 'url') lastUrl = v;
         btn.disabled = true;
-        status.textContent = mode === 'url' ? 'Reading the page…' : 'Writing the recipe. This can take up to a minute…';
+        status.textContent = mode === 'url' ? 'Reading link…' : mode === 'text' ? 'Extracting recipe…' : 'Writing the recipe. This can take up to a minute…';
         status.className = 'small-text muted';
         try {
           const res = mode === 'url'
             ? await api('/import/url', 'POST', { url: v, mode: forceAi ? 'ai' : 'auto' })
-            : await api('/import/dish', 'POST', { name: v, servings: 4 });
+            : mode === 'text'
+              ? await api('/import/text', 'POST', { text: v, source: lastUrl })
+              : await api('/import/dish', 'POST', { name: v, servings: 4 });
           onResult(res.recipe, res.via);
-          status.textContent = res.via === 'ai' ? 'Done, using your AI provider. Check the details below.' : 'Done. Check the details below.';
+          status.textContent = res.via === 'ai' ? 'Done, using your AI provider. Check the details below' : 'Done. Check the details below';
         } catch (err) {
           status.textContent = err.message;
           status.className = 'small-text error-text';
           if (/Settings/.test(err.message)) status.append(' ', h('button', { class: 'linkish', type: 'button', onclick: openSettings }, 'Open Settings'));
+          if (/Paste text/.test(err.message)) status.append(' ', h('button', { class: 'linkish', type: 'button', onclick: () => { mode = 'text'; draw(); } }, 'Switch to Paste text'));
         } finally { btn.disabled = false; }
       }
+      const formEl = mode === 'text'
+        ? h('form', { class: 'stack', onsubmit: (e) => run(e, false) }, input, btn)
+        : h('form', { class: 'row', onsubmit: (e) => run(e, false) }, input, btn);
       wrap.append(
-        h('div', { class: 'row between' },
+        h('div', { class: 'row between wrap' },
           h('b', null, 'Start from'),
-          h('div', { class: 'chips', role: 'group', 'aria-label': 'Start from' },
-            [['url', 'Web link'], ['dish', 'Dish name']].map(([v, label]) => h('button', {
+          h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Start from' },
+            [['url', 'Web / YouTube'], ['text', 'Paste text'], ['dish', 'Dish name']].map(([v, label]) => h('button', {
               class: 'chip' + (mode === v ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === v),
               onclick: () => { mode = v; draw(); },
             }, label)))),
-        h('form', { class: 'row', onsubmit: (e) => run(e, false) }, input, btn),
+        formEl,
         status);
     }
     draw();
@@ -849,6 +899,38 @@
       draw();
     }
 
+    function openAgentShop() {
+      let storeId = 'ocado';
+      try { storeId = localStorage.getItem('rp-store') || 'ocado'; } catch (e) { /* ignore */ }
+      if (!R.SUPERMARKETS.some((s) => s.id === storeId)) storeId = 'ocado';
+      const box = h('div', { class: 'stack' });
+      const close = openSheet('Shop with AI agent', box);
+      function drawAgent() {
+        box.textContent = '';
+        const store = R.SUPERMARKETS.find((s) => s.id === storeId) || R.SUPERMARKETS[0];
+        const prompt = R.shoppingToAgentPrompt(list, state.plan.checked, { storeId, extras: state.plan.extras, skipChecked: true });
+        const ta = h('textarea', { rows: 8, readonly: true, 'aria-label': 'Agent shopping prompt' }, prompt);
+        append(box,
+          h('p', { class: 'muted small-text' }, 'Pick your supermarket, copy the prompt, and paste it into Gemini in Chrome, Claude in Chrome, or ChatGPT Agent. Aldi and Lidl do not offer direct UK grocery delivery sites.'),
+          h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Supermarket' },
+            R.SUPERMARKETS.map((s) => h('button', {
+              class: 'chip' + (storeId === s.id ? ' on' : ''), type: 'button', 'aria-pressed': String(storeId === s.id),
+              onclick: () => { storeId = s.id; try { localStorage.setItem('rp-store', storeId); } catch (e) { /* ignore */ } drawAgent(); },
+            }, s.name))),
+          ta,
+          h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
+            await copyText(prompt);
+            toast('Prompt copied for ' + store.name);
+            window.open(store.url, '_blank', 'noopener,noreferrer');
+            close();
+          } }, icon('cart'), 'Copy prompt & open ' + store.name),
+          h('button', { class: 'btn big', type: 'button', onclick: async () => {
+            await copyOrShow(prompt, 'shopping prompt');
+          } }, icon('copy'), 'Copy prompt only'));
+      }
+      drawAgent();
+    }
+
     function draw() {
       body.textContent = '';
       actionsRow.textContent = '';
@@ -869,7 +951,8 @@
 
       const allChecked = total > 0 && done === total;
       append(actionsRow,
-        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(shopText(), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
+        h('button', { class: 'btn small primary', type: 'button', onclick: openAgentShop }, icon('cart'), 'Shop with AI agent'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(shopText(), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
         navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: 'Shopping list', text: shopText() }).catch(() => {}) }, 'Share') : null,
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           const on = !allChecked;

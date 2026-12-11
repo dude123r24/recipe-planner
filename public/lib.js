@@ -147,11 +147,11 @@
   /* ---------- shopping list ---------- */
   const AISLE_RULES = [
     ['Frozen', /\bfrozen\b/],
-    ['Tins, jars & sauces', /coconut milk|curry paste|\bpaste\b|soy sauce|\bsauce\b|artichoke|tinned|canned|\bjar(red)?\b|passata|chickpea|\bbeans? \(tin/],
-    ['Herbs & spices', /powder|\bseeds?\b|paprika|garam|turmeric|cumin|saffron|kasuri|cardamom|cinnamon|\bbay\b|\bsalt\b|peppercorn|\bdried\b|oregano|thyme|nutmeg|\bspice/],
+    ['Tins, jars & sauces', /coconut milk|curry paste|\bpaste\b|soy sauce|\bsauce\b|ketchup|artichoke|tinned|canned|\bjar(red)?\b|passata|chickpea|\bbeans? \(tin/],
+    ['Herbs & spices', /powder|\bseeds?\b|paprika|garam|turmeric|cumin|saffron|kasuri|cardamom|cinnamon|\bbay\b|\bsalt\b|peppercorn|black pepper|chilli flakes|chili flakes|\bdried\b|oregano|thyme|nutmeg|\bspice/],
     ['Dairy & chilled', /paneer|tofu|yogh?urt|cream|butter|cheese|\bmilk\b|\begg|halloumi/],
-    ['Fresh produce', /tomato|onion|garlic|ginger|pepper|chill?i|chillies|jalape|carrot|courgette|zucchini|beans|spinach|mushroom|potato|basil|coriander|parsley|mint|\blimes?\b|lemon|mangetout|peas|aubergine|lime leaves|leaves|lettuce|cucumber|avocado|broccoli|cauliflower|spring onion|pak choi/],
-    ['Rice, grains & dry goods', /rice|sugar|stock|\boil\b|cashew|nuts?\b|flour|lentil|pasta|noodle|wine|vinegar|oats|quinoa|couscous|honey/],
+    ['Fresh produce', /tomato|onion|garlic|ginger|pepper|chill?i|chillies|jalape|carrot|courgette|zucchini|beans|spinach|mushroom|potato|basil|coriander|parsley|mint|\blimes?\b|lemon|mangetout|peas|aubergine|lime leaves|leaves|lettuce|cucumber|radish|avocado|broccoli|cauliflower|spring onion|pak choi/],
+    ['Rice, grains & dry goods', /rice|sugar|stock|\boil\b|cashew|nuts?\b|flour|cornflour|panko|breadcrumbs|lentil|pasta|spaghetti|noodle|wine|vinegar|oats|quinoa|couscous|honey/],
   ];
 
   function aisleFor(name) {
@@ -363,12 +363,46 @@
     return 4;
   }
 
+  const SUPERMARKETS = [
+    { id: 'ocado', name: 'Ocado', url: 'https://www.ocado.com' },
+    { id: 'tesco', name: 'Tesco', url: 'https://www.tesco.com/groceries' },
+    { id: 'sainsburys', name: "Sainsbury's", url: 'https://www.sainsburys.co.uk/shop/gb/groceries' },
+    { id: 'waitrose', name: 'Waitrose', url: 'https://www.waitrose.com/ecom/shop/browse/groceries' },
+    { id: 'asda', name: 'ASDA', url: 'https://groceries.asda.com' },
+  ];
+
+  function shoppingToAgentPrompt(list, checked, opts) {
+    opts = opts || {};
+    const store = SUPERMARKETS.find((s) => s.id === opts.storeId) || SUPERMARKETS[0];
+    const lines = [
+      'Add the following grocery items to my online shopping basket at ' + store.name + ' (' + store.url + ').',
+      '',
+      'Rules:',
+      '- Strictly vegetarian: no meat, fish, gelatine, or egg ingredients.',
+      '- Choose standard own-brand or good-value pack sizes that cover the listed quantity.',
+      '- Skip any item already in my basket.',
+      '- Do NOT place the order or pay. Stop at the basket review screen so I can check substitutions and checkout.',
+    ];
+    for (const g of groupByAisle(list || [])) {
+      const items = g.items.filter((i) => !(checked && checked[i.key] && opts.skipChecked !== false));
+      if (!items.length) continue;
+      lines.push('', g.aisle + ':');
+      for (const i of items) lines.push('- ' + i.qty + ' ' + i.name);
+    }
+    const openExtras = (opts.extras || []).filter((x) => !x.done);
+    if (openExtras.length) {
+      lines.push('', 'Extra items:');
+      for (const x of openExtras) lines.push('- ' + x.name);
+    }
+    return lines.join('\n');
+  }
+
   return {
-    UNITS, DAYS, AISLES,
+    UNITS, DAYS, AISLES, SUPERMARKETS,
     fmtNum, fmtAmount, fmtSpoons, fmtDuration, fmtClock, fmtBase,
     factorFor, totalSeconds, stepParts, stepPlainText, ingredientLabel,
     aisleFor, toBase, buildShoppingList, groupByAisle,
-    shoppingToText, recipeToText,
+    shoppingToText, shoppingToAgentPrompt, recipeToText,
     parseIngredientLine, detectTimerSeconds, parseServings,
   };
 });

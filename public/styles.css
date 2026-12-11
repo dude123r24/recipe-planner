@@ -231,6 +231,7 @@ label.field > :not(span) { margin-top: 4px; color: var(--text); }
   mask-image: linear-gradient(to right, #000 90%, transparent 100%);
 }
 .chips::-webkit-scrollbar { display: none; }
+.chips.wrap { flex-wrap: wrap; overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
 @media (min-width: 640px) {
   .chips { flex-wrap: wrap; overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
 }
