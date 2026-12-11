@@ -1,5 +1,5 @@
 /* Service worker: network-first so updates show immediately, cache fallback so the app opens offline. */
-const CACHE = 'recipe-planner-v12';
+const CACHE = 'recipe-planner-v15';
 const SHELL = ['/', '/app.js', '/lib.js', '/theme.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {

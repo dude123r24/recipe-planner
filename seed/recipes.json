@@ -3,6 +3,7 @@
     "id": "paneer-makhani",
     "title": "Paneer Makhani (Silky Butter Paneer)",
     "description": "Rich, smoky-sweet tomato and cashew sauce with seared paneer. The restaurant classic, done properly.",
+    "image": "https://images.pexels.com/photos/11188417/pexels-photo-11188417.jpeg?auto=compress&cs=tinysrgb&w=1200",
     "servings": 4,
     "tags": ["vegetarian", "indian", "curry"],
     "ingredients": [
@@ -38,6 +39,7 @@
     "id": "kadai-paneer",
     "title": "Kadai Paneer (Fresh-Ground Spice, Peppers)",
     "description": "Bold, rustic and fragrant. Freshly toasted spices, charred peppers and a thick tomato masala.",
+    "image": "https://images.pexels.com/photos/12737799/pexels-photo-12737799.jpeg?auto=compress&cs=tinysrgb&w=1200",
     "servings": 4,
     "tags": ["vegetarian", "indian", "curry"],
     "ingredients": [
@@ -74,6 +76,7 @@
     "id": "thai-green-curry-tofu",
     "title": "Thai Green Curry with Crispy Tofu",
     "description": "Fragrant, medium-heat green curry with golden tofu and plenty of vegetables. Vegan if your paste is shrimp-free.",
+    "image": "https://images.pexels.com/photos/38906795/pexels-photo-38906795/free-photo-of-delicious-green-curry-dish-in-ceramic-bowl.jpeg?h=1000&w=1500&fit=crop",
     "servings": 4,
     "tags": ["vegetarian", "vegan", "thai", "curry", "healthy"],
     "ingredients": [
@@ -112,6 +115,7 @@
     "id": "thai-red-curry-tofu",
     "title": "Thai Red Curry with Tofu & Sweet Potato",
     "description": "Medium-heat red curry. The sweet potato softens the spice and thickens the sauce naturally.",
+    "image": "https://images.pexels.com/photos/10527603/pexels-photo-10527603.jpeg?auto=compress&cs=tinysrgb&w=1200",
     "servings": 4,
     "tags": ["vegetarian", "vegan", "thai", "curry", "healthy"],
     "ingredients": [
@@ -150,6 +154,7 @@
     "id": "paella-de-verduras",
     "title": "Paella de Verduras (Vegetable Paella)",
     "description": "Saffron, smoked paprika and a crisp caramelised rice crust (socarrat). No meat, fish or egg.",
+    "image": "https://cookingwithelo.com/wp-content/uploads/2024/08/Vegan-paella.jpg",
     "servings": 4,
     "tags": ["vegetarian", "vegan", "spanish", "rice"],
     "ingredients": [
@@ -187,6 +192,7 @@
     "id": "mexican-red-rice",
     "title": "Mexican Red Rice (Arroz Rojo)",
     "description": "Fluffy tomato rice with separate grains. Toasting the rice first is the secret.",
+    "image": "https://www.twopeasandtheirpod.com/wp-content/uploads/2018/04/Mexican-Rice-1.jpg",
     "servings": 4,
     "tags": ["vegetarian", "vegan", "mexican", "rice", "side"],
     "ingredients": [
@@ -214,5 +220,184 @@
       { "title": "Fluff and serve", "text": "Remove the jalapeno, fluff with a fork and top with {i12}. Serve with {i13}.", "timerSeconds": 0 }
     ],
     "notes": "Use hot stock so the rice cooks evenly and don't stir once the lid is on. A squeeze of lime lifts the whole dish. Stir a spoonful of chipotle paste in with the tomato for a smoky, spicier version."
+  },
+  {
+    "id": "chilli-paneer",
+    "title": "Chilli Paneer (Indo-Chinese Dry)",
+    "description": "Crisp cornflour-coated paneer tossed over high heat with charred peppers, garlic, ginger and a glossy soy-chilli glaze.",
+    "image": "https://images.pexels.com/photos/29631468/pexels-photo-29631468/free-photo-of-spicy-indo-chinese-chili-paneer-on-plate.jpeg?auto=compress&w=1260&h=750&dpr=1",
+    "servings": 4,
+    "tags": ["vegetarian", "indo-chinese", "paneer"],
+    "ingredients": [
+      { "id": "i1", "name": "paneer", "amount": 400, "unit": "g", "prep": "cut into 2.5cm cubes" },
+      { "id": "i2", "name": "cornflour", "amount": 3, "unit": "tbsp", "prep": "for coating" },
+      { "id": "i3", "name": "plain flour", "amount": 2, "unit": "tbsp", "prep": "for coating" },
+      { "id": "i4", "name": "kashmiri chilli powder", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i5", "name": "salt", "amount": 1, "unit": "tsp", "prep": "divided" },
+      { "id": "i6", "name": "black pepper", "amount": 0.5, "unit": "tsp", "prep": "freshly cracked" },
+      { "id": "i7", "name": "water", "amount": 80, "unit": "ml", "prep": "cold, for batter and slurry" },
+      { "id": "i8", "name": "oil", "amount": 4, "unit": "tbsp", "prep": "neutral, for pan-frying and wok" },
+      { "id": "i9", "name": "garlic cloves", "amount": 6, "unit": "", "prep": "finely chopped" },
+      { "id": "i10", "name": "fresh ginger", "amount": 1, "unit": "tbsp", "prep": "finely chopped" },
+      { "id": "i11", "name": "green chillies", "amount": 2, "unit": "", "prep": "slit lengthways" },
+      { "id": "i12", "name": "onions", "amount": 1, "unit": "", "prep": "cut into 2.5cm petals" },
+      { "id": "i13", "name": "red pepper", "amount": 1, "unit": "", "prep": "cut into 2.5cm squares" },
+      { "id": "i14", "name": "green pepper", "amount": 1, "unit": "", "prep": "cut into 2.5cm squares" },
+      { "id": "i15", "name": "soy sauce", "amount": 2, "unit": "tbsp", "prep": "light or dark" },
+      { "id": "i16", "name": "chilli garlic sauce", "amount": 2, "unit": "tbsp", "prep": "or sriracha" },
+      { "id": "i17", "name": "tomato ketchup", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i18", "name": "rice vinegar", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i19", "name": "cornflour", "amount": 1, "unit": "tsp", "prep": "mixed with 2 tbsp water for glaze" },
+      { "id": "i20", "name": "spring onions", "amount": 4, "unit": "", "prep": "whites and greens separated, sliced" }
+    ],
+    "steps": [
+      { "title": "Coat the paneer", "text": "Whisk {i2}, {i3}, {i4}, half the {i5}, {i6} and 3 tbsp of {i7} into a thin batter. Gently toss {i1} until evenly coated.", "timerSeconds": 0 },
+      { "title": "Crisp the paneer", "text": "Heat 3 tbsp of {i8} in a wide non-stick pan over medium-high heat. Fry the paneer in a single layer until golden and crisp on all sides. Drain on kitchen paper.", "timerSeconds": 360 },
+      { "title": "Stir-fry aromatics", "text": "Heat the remaining oil in a smoking-hot wok. Toss {i9}, {i10}, {i11} and the white parts of {i20} for 30 seconds until fragrant.", "timerSeconds": 30 },
+      { "title": "Char the peppers", "text": "Add {i12}, {i13} and {i14}. Stir-fry over high heat so the edges blister while the centres stay crisp.", "timerSeconds": 120 },
+      { "title": "Glaze and toss", "text": "Lower heat briefly and pour in {i15}, {i16}, {i17}, {i18}, remaining salt and {i19}. Bubble for 30 seconds until glossy, then toss in the crisp paneer and green spring onions. Serve immediately.", "timerSeconds": 60 }
+    ],
+    "notes": "Keep the wok very hot and toss the paneer in the sauce for no more than 30 seconds so the crust stays crisp. For semi-gravy Chilli Paneer, add 150ml vegetable stock before the cornflour slurry."
+  },
+  {
+    "id": "gobi-manchurian",
+    "title": "Gobi Manchurian (Crispy Cauliflower)",
+    "description": "Double-crisped cauliflower florets glazed at the last second in a tangy garlic, ginger and soy reduction.",
+    "image": "https://i0.wp.com/crowmoonkitchen.com/wp-content/uploads/2022/03/img_8282-1-edited.jpg?resize=1180%2C664&ssl=1",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "indo-chinese"],
+    "ingredients": [
+      { "id": "i1", "name": "cauliflower", "amount": 600, "unit": "g", "prep": "1 medium head, bite-sized florets" },
+      { "id": "i2", "name": "cornflour", "amount": 60, "unit": "g", "prep": "for batter" },
+      { "id": "i3", "name": "plain flour", "amount": 60, "unit": "g", "prep": "for batter" },
+      { "id": "i4", "name": "kashmiri chilli powder", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i5", "name": "salt", "amount": 1.25, "unit": "tsp", "prep": "divided" },
+      { "id": "i6", "name": "black pepper", "amount": 0.5, "unit": "tsp", "prep": "" },
+      { "id": "i7", "name": "water", "amount": 160, "unit": "ml", "prep": "cold, for batter and glaze" },
+      { "id": "i8", "name": "oil", "amount": 250, "unit": "ml", "prep": "neutral, for shallow or deep frying" },
+      { "id": "i9", "name": "garlic cloves", "amount": 6, "unit": "", "prep": "finely minced" },
+      { "id": "i10", "name": "fresh ginger", "amount": 1, "unit": "tbsp", "prep": "finely minced" },
+      { "id": "i11", "name": "green chillies", "amount": 2, "unit": "", "prep": "finely chopped" },
+      { "id": "i12", "name": "onions", "amount": 1, "unit": "", "prep": "medium, finely diced" },
+      { "id": "i13", "name": "green pepper", "amount": 0.5, "unit": "", "prep": "finely diced" },
+      { "id": "i14", "name": "soy sauce", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i15", "name": "tomato ketchup", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i16", "name": "chilli garlic sauce", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i17", "name": "rice vinegar", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i18", "name": "sugar", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i19", "name": "cornflour", "amount": 1, "unit": "tsp", "prep": "slurry with 2 tbsp water" },
+      { "id": "i20", "name": "spring onions", "amount": 4, "unit": "", "prep": "sliced" }
+    ],
+    "steps": [
+      { "title": "Blanch the cauliflower", "text": "Drop {i1} into boiling salted water for 2 minutes, then drain thoroughly and steam-dry in a colander so the batter clings.", "timerSeconds": 120 },
+      { "title": "Mix the crisp batter", "text": "Whisk {i2}, {i3}, {i4}, 1 tsp of {i5}, {i6} and 120ml of {i7} to a smooth, ribbon-like batter. Coat the dry florets.", "timerSeconds": 0 },
+      { "title": "First fry", "text": "Heat {i8} to 180C in a deep pan. Fry florets in two batches until pale golden and cooked through. Lift onto a wire rack.", "timerSeconds": 360 },
+      { "title": "Second crisp fry", "text": "Raise the oil to 195C and flash-fry all florets again until deeply golden and shatteringly crisp. Drain well.", "timerSeconds": 90 },
+      { "title": "Build the Manchurian glaze", "text": "In a hot wok with 1 tbsp oil, fry {i9}, {i10} and {i11} for 30 seconds. Add {i12} and {i13} for 2 minutes. Stir in {i14}, {i15}, {i16}, {i17}, {i18}, remaining salt and {i19} until glossy.", "timerSeconds": 180 },
+      { "title": "Toss and serve", "text": "Cut the heat, toss the hot crisp cauliflower through the glaze with {i20} for 15 seconds, and serve straight away.", "timerSeconds": 0 }
+    ],
+    "notes": "Double-frying is the restaurant secret for crunch that survives the sauce. For a lighter version, air-fry the battered florets sprayed with oil at 200C for 16 minutes, shaking halfway."
+  },
+  {
+    "id": "green-beans-potato-curry",
+    "title": "Aloo Beans (Green Beans & Potato Curry)",
+    "description": "Homestyle North Indian dry curry with tempered cumin and mustard seeds, golden potatoes and tender green beans.",
+    "image": "https://simpleseasonal.com/wp-content/uploads/2022/09/Indian-Aloo-Beans-square-2.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "indian", "healthy"],
+    "ingredients": [
+      { "id": "i1", "name": "oil", "amount": 2, "unit": "tbsp", "prep": "neutral or mustard oil" },
+      { "id": "i2", "name": "cumin seeds", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i3", "name": "mustard seeds", "amount": 0.5, "unit": "tsp", "prep": "black or brown" },
+      { "id": "i4", "name": "onions", "amount": 1, "unit": "", "prep": "large, finely chopped" },
+      { "id": "i5", "name": "garlic cloves", "amount": 4, "unit": "", "prep": "finely chopped" },
+      { "id": "i6", "name": "fresh ginger", "amount": 1, "unit": "tbsp", "prep": "grated" },
+      { "id": "i7", "name": "green chillies", "amount": 2, "unit": "", "prep": "finely chopped" },
+      { "id": "i8", "name": "turmeric", "amount": 0.5, "unit": "tsp", "prep": "" },
+      { "id": "i9", "name": "coriander powder", "amount": 1.5, "unit": "tsp", "prep": "" },
+      { "id": "i10", "name": "kashmiri chilli powder", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i11", "name": "tomatoes", "amount": 200, "unit": "g", "prep": "ripe, finely chopped" },
+      { "id": "i12", "name": "potatoes", "amount": 400, "unit": "g", "prep": "waxy, peeled and diced into 2cm cubes" },
+      { "id": "i13", "name": "green beans", "amount": 350, "unit": "g", "prep": "trimmed and cut into 3cm pieces" },
+      { "id": "i14", "name": "salt", "amount": 1, "unit": "tsp", "prep": "plus more to taste" },
+      { "id": "i15", "name": "water", "amount": 60, "unit": "ml", "prep": "splash to steam" },
+      { "id": "i16", "name": "garam masala", "amount": 0.5, "unit": "tsp", "prep": "" },
+      { "id": "i17", "name": "lemons", "amount": 0.5, "unit": "", "prep": "juiced" },
+      { "id": "i18", "name": "fresh coriander", "amount": 3, "unit": "tbsp", "prep": "chopped" }
+    ],
+    "steps": [
+      { "title": "Temper the seeds", "text": "Heat {i1} in a wide heavy pan over medium heat. Add {i2} and {i3} and let them pop and crackle.", "timerSeconds": 30 },
+      { "title": "Brown the onions", "text": "Add {i4} and sauté until soft and golden at the edges. Stir in {i5}, {i6} and {i7} for 1 minute.", "timerSeconds": 360 },
+      { "title": "Cook the tomato masala", "text": "Lower heat and add {i8}, {i9} and {i10} for 20 seconds. Add {i11} and half the {i14}, cooking until soft and jammy.", "timerSeconds": 240 },
+      { "title": "Start the potatoes", "text": "Toss {i12} through the masala with the remaining salt and {i15}. Cover and cook on medium-low until halfway tender.", "timerSeconds": 480 },
+      { "title": "Cook with green beans", "text": "Fold in {i13}, cover, and cook until the potatoes are tender and the beans are bright green with a slight bite.", "timerSeconds": 480 },
+      { "title": "Finish bright", "text": "Uncover for 2 minutes to evaporate any excess moisture. Stir in {i16}, the juice of {i17} and {i18}. Serve with warm roti or dal and rice.", "timerSeconds": 120 }
+    ],
+    "notes": "Adding the potatoes 8 minutes before the green beans ensures both finish at the exact same moment without mushy beans. A pinch of amchur (dried mango powder) can replace the lemon juice."
+  },
+  {
+    "id": "spaghetti-aglio-e-olio",
+    "title": "Spaghetti Aglio e Olio",
+    "description": "Silky bronze-die spaghetti emulsified with gently toasted garlic slices, chilli flakes, extra virgin olive oil and flat-leaf parsley.",
+    "image": "https://images.pexels.com/photos/4431588/pexels-photo-4431588.jpeg?auto=compress&cs=tinysrgb&w=1200",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "italian", "pasta"],
+    "ingredients": [
+      { "id": "i1", "name": "spaghetti", "amount": 400, "unit": "g", "prep": "bronze-die preferred" },
+      { "id": "i2", "name": "salt", "amount": 2, "unit": "tbsp", "prep": "for the pasta water" },
+      { "id": "i3", "name": "olive oil", "amount": 6, "unit": "tbsp", "prep": "extra virgin, good quality" },
+      { "id": "i4", "name": "garlic cloves", "amount": 8, "unit": "", "prep": "thinly sliced evenly" },
+      { "id": "i5", "name": "chilli flakes", "amount": 1, "unit": "tsp", "prep": "adjust to heat preference" },
+      { "id": "i6", "name": "fresh parsley", "amount": 1, "unit": "handful", "prep": "flat-leaf, finely chopped" },
+      { "id": "i7", "name": "lemons", "amount": 0.5, "unit": "", "prep": "zest only, optional" },
+      { "id": "i8", "name": "black pepper", "amount": 0.5, "unit": "tsp", "prep": "freshly cracked" }
+    ],
+    "steps": [
+      { "title": "Boil the spaghetti", "text": "Bring a large pot of water to a rolling boil with {i2}. Cook {i1} until 2 minutes shy of al dente so it finishes in the pan.", "timerSeconds": 480 },
+      { "title": "Infuse the garlic oil", "text": "While pasta cooks, place {i3} and {i4} into a cold wide skillet. Warm slowly over low heat until the garlic sizzles gently and turns pale champagne gold — never brown.", "timerSeconds": 240 },
+      { "title": "Bloom the chilli", "text": "Add {i5} and half the {i6} to the fragrant garlic oil for 20 seconds, then ladle in 120ml of starchy pasta cooking water to stop the garlic browning.", "timerSeconds": 20 },
+      { "title": "Emulsify the sauce", "text": "Transfer the spaghetti straight from the pot with tongs into the skillet. Toss vigorously over medium heat, adding splashes of pasta water until the oil and starch form a glossy coating.", "timerSeconds": 120 },
+      { "title": "Finish and serve", "text": "Off the heat, fold in the remaining parsley, {i8} and a light grating of {i7} if using. Twirl into warm bowls immediately.", "timerSeconds": 0 }
+    ],
+    "notes": "Starting the garlic in cold oil extracts maximum sweetness without bitterness. If the garlic turns dark brown, start that step again — burnt garlic ruins the dish. Use slightly less water than usual to boil the pasta so the starch is extra concentrated for emulsifying."
+  },
+  {
+    "id": "yasai-katsu-curry",
+    "title": "Wagamama-Style Yasai Katsu Curry",
+    "description": "Crisp panko-crusted sweet potato and aubergine over sticky sushi rice with a velvety aromatic Japanese curry sauce.",
+    "image": "https://images.pexels.com/photos/17593648/pexels-photo-17593648/free-photo-of-meat-and-rice.jpeg?auto=compress&cs=tinysrgb&w=1200",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "japanese", "curry"],
+    "ingredients": [
+      { "id": "i1", "name": "sushi rice", "amount": 320, "unit": "g", "prep": "rinsed until water runs clear" },
+      { "id": "i2", "name": "sweet potatoes", "amount": 400, "unit": "g", "prep": "peeled, sliced into 1cm rounds" },
+      { "id": "i3", "name": "aubergine", "amount": 1, "unit": "", "prep": "large, sliced into 1cm rounds" },
+      { "id": "i4", "name": "oil", "amount": 5, "unit": "tbsp", "prep": "neutral, 2 tbsp for sauce and 3 tbsp for frying" },
+      { "id": "i5", "name": "onions", "amount": 1, "unit": "", "prep": "large, finely chopped" },
+      { "id": "i6", "name": "garlic cloves", "amount": 3, "unit": "", "prep": "grated" },
+      { "id": "i7", "name": "fresh ginger", "amount": 1, "unit": "tbsp", "prep": "grated" },
+      { "id": "i8", "name": "turmeric", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i9", "name": "mild curry powder", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i10", "name": "garam masala", "amount": 0.5, "unit": "tsp", "prep": "" },
+      { "id": "i11", "name": "plain flour", "amount": 100, "unit": "g", "prep": "1 tbsp for sauce roux, rest for katsu batter" },
+      { "id": "i12", "name": "vegetable stock", "amount": 400, "unit": "ml", "prep": "hot" },
+      { "id": "i13", "name": "coconut milk", "amount": 200, "unit": "ml", "prep": "" },
+      { "id": "i14", "name": "soy sauce", "amount": 1.5, "unit": "tbsp", "prep": "" },
+      { "id": "i15", "name": "brown sugar", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i16", "name": "oat milk", "amount": 150, "unit": "ml", "prep": "unsweetened, for egg-free katsu batter" },
+      { "id": "i17", "name": "panko breadcrumbs", "amount": 150, "unit": "g", "prep": "" },
+      { "id": "i18", "name": "salt", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i19", "name": "cucumber", "amount": 0.5, "unit": "", "prep": "thinly sliced with a splash of vinegar, to serve" },
+      { "id": "i20", "name": "spring onions", "amount": 2, "unit": "", "prep": "finely sliced, to garnish" }
+    ],
+    "steps": [
+      { "title": "Cook the sticky rice", "text": "Cook {i1} with 420ml water: bring to a boil, cover, simmer on low for 12 minutes, then rest off the heat for 10 minutes.", "timerSeconds": 720 },
+      { "title": "Simmer the katsu sauce", "text": "Sweat {i5} in 2 tbsp of {i4} until soft. Add {i6} and {i7} for 1 minute, then {i8}, {i9}, {i10} and 1 tbsp of {i11}. Gradually whisk in {i12}, {i13}, {i14} and {i15}. Simmer until thick, then blend until completely smooth.", "timerSeconds": 900 },
+      { "title": "Par-cook sweet potato", "text": "Steam or microwave {i2} for 4 minutes until just starting to soften so the inside cooks through while the panko stays golden.", "timerSeconds": 240 },
+      { "title": "Crumb the vegetables", "text": "Whisk the remaining flour with {i16} and {i18} into a smooth batter. Dip the sweet potato and {i3} slices into the batter, then press firmly into {i17}.", "timerSeconds": 0 },
+      { "title": "Crisp the katsu", "text": "Shallow-fry the crumbed slices in the remaining oil over medium heat for 3 to 4 minutes per side until deep golden and crunchy. Drain on a wire rack.", "timerSeconds": 420 },
+      { "title": "Slice and plate", "text": "Mound the sticky rice beside the sliced crispy katsu, spoon over generous hot curry sauce, and serve with {i19} and {i20}.", "timerSeconds": 0 }
+    ],
+    "notes": "Blending the katsu sauce until completely smooth recreates the signature Wagamama velvety texture. For an oven or air-fryer version, spray the panko-coated slices with oil and bake at 200C for 18 minutes, flipping halfway."
   }
 ]

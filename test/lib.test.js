@@ -215,3 +215,38 @@ test('jainVersion swaps onion, garlic, roots and mushrooms, and refuses meat or 
   assert.equal(r.ingredients[0].name, 'onions'); // original untouched
   assert.equal(R.jainVersion({ ingredients: [{ name: 'eggs', amount: 2, unit: '' }] }).ok, false);
 });
+
+test('importer detects YouTube/Shorts IDs, social URLs, and picks largest landscape image', () => {
+  const I = require('../importer.js');
+  assert.equal(I.parseYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(I.parseYouTubeId('https://youtube.com/shorts/abcDEF12345?feature=share'), 'abcDEF12345');
+  assert.equal(I.parseYouTubeId('https://youtu.be/abcDEF12345'), 'abcDEF12345');
+  assert.equal(I.parseYouTubeId('https://example.com/recipe'), null);
+  assert.equal(I.isSocialVideoUrl('https://www.instagram.com/reel/Cx123/'), true);
+  assert.equal(I.isSocialVideoUrl('https://vm.tiktok.com/ZM8abc/'), true);
+  assert.equal(I.isSocialVideoUrl('https://bbcgoodfood.com/recipes/test'), false);
+  const picked = I.absoluteImage([
+    { url: 'https://cdn.example.com/thumb.jpg', width: 300, height: 300 },
+    { url: 'https://cdn.example.com/hero.jpg', width: 1600, height: 900 },
+    { url: 'https://cdn.example.com/tall.jpg', width: 800, height: 1200 },
+  ], 'https://example.com');
+  assert.equal(picked, 'https://cdn.example.com/hero.jpg');
+});
+
+test('shoppingToAgentPrompt builds supermarket prompt with unticked items and extras', () => {
+  const list = [
+    { key: 'paneer|g', name: 'paneer', qty: '400 g', aisle: 'Dairy & chilled' },
+    { key: 'salt|tsp', name: 'salt', qty: '1 tsp', aisle: 'Herbs & spices' },
+  ];
+  const prompt = R.shoppingToAgentPrompt(list, { 'salt|tsp': true }, {
+    storeId: 'tesco',
+    extras: [{ id: 'e1', name: 'Sourdough bread', done: false }, { id: 'e2', name: 'Milk', done: true }],
+  });
+  assert.match(prompt, /Tesco/);
+  assert.match(prompt, /tesco\.com\/groceries/);
+  assert.match(prompt, /Strictly vegetarian/);
+  assert.match(prompt, /400 g paneer/);
+  assert.equal(prompt.includes('salt'), false);
+  assert.match(prompt, /Sourdough bread/);
+  assert.equal(prompt.includes('Milk'), false);
+});

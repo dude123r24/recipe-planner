@@ -231,6 +231,7 @@ label.field > :not(span) { margin-top: 4px; color: var(--text); }
   mask-image: linear-gradient(to right, #000 90%, transparent 100%);
 }
 .chips::-webkit-scrollbar { display: none; }
+.chips.wrap { flex-wrap: wrap; overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
 @media (min-width: 640px) {
   .chips { flex-wrap: wrap; overflow-x: visible; -webkit-mask-image: none; mask-image: none; }
 }
@@ -572,3 +573,8 @@ html[data-theme="graphite"] .allergen-warn.big, html[data-theme="graphite"] .all
 .jain-note { margin-top: 12px; padding: 12px; border: var(--bw) solid var(--line); border-radius: var(--r-sm); background: var(--surface); font-size: 0.875rem; line-height: 1.45; }
 .jain-note.warn { border-color: #b3261e; }
 .ing-list li.swapped .prep { color: var(--accent-ink); }
+
+/* Photo block on the edit page */
+div.field > .edit-photo { margin-top: 8px; }
+div.field > .photo-credit { margin: 8px 0 0; }
+div.field > .row.wrap { margin-top: 12px; }

@@ -340,6 +340,7 @@
     }
 
     function matches(r) {
+      if (hiding() && myHits(r).length) return false;
       if (state.scope === 'mine' && r.access !== 'owner') return false;
       if (state.scope === 'shared' && r.access === 'owner') return false;
       if (state.tag && !(r.tags || []).includes(state.tag)) return false;
@@ -356,13 +357,22 @@
       return m;
     }
 
+    function hiding() { return !!(state.user.prefs && state.user.prefs.hideAllergens) && !state.showAllergenRecipes; }
     function renderList() {
       list.textContent = '';
       const items = state.recipes.filter(matches).sort((a, b) => a.title.localeCompare(b.title));
+      const hidden = state.user.prefs && state.user.prefs.hideAllergens ? state.recipes.filter((r) => myHits(r).length).length : 0;
+      if (hidden) {
+        list.appendChild(h('div', { class: 'hidden-note small-text muted' },
+          state.showAllergenRecipes ? 'Showing recipes with your allergens. ' : hidden + ' recipe' + (hidden === 1 ? '' : 's') + ' hidden because of your allergens. ',
+          h('button', { class: 'linkish', type: 'button', onclick: () => { state.showAllergenRecipes = !state.showAllergenRecipes; renderList(); } },
+            state.showAllergenRecipes ? 'Hide them' : 'Show them')));
+      }
       if (!items.length) {
         list.appendChild(h('div', { class: 'empty' },
           emptyIcon('chef-hat'),
-          h('p', null, state.recipes.length ? 'No recipes match your search.' : 'No recipes yet. Tap New to add your first one.')));
+          h('p', null, state.recipes.length ? 'No recipes match your search.' : 'No recipes yet. Tap New to add your first one, or start with some ready-made ones.'),
+          state.recipes.length ? null : h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await addSampleRecipes()) render(); } }, 'Add sample recipes')));
         return;
       }
       const counts = planCounts();
@@ -374,6 +384,8 @@
             h('h2', null, r.title),
             r.description ? h('p', null, r.description) : null,
             h('div', { class: 'small-text muted' }, metaLine(r)),
+            myHits(r).length ? h('div', { class: 'allergen-warn' }, icon('alert', 14), ' Contains ' + myHits(r).map(shortLabel).join(', ').toLowerCase()) : null,
+            jainBadge(r),
             accessBadge(r)),
           h('div', { class: 'row wrap between card-actions' },
             h('div', null, tagEls(r)),
@@ -394,15 +406,79 @@
     renderList();
   }
 
+  /* ---------- Jain diet ---------- */
+  const isJain = () => !!(state.user && state.user.prefs && state.user.prefs.jain);
+  /** The recipe as this user cooks it: the Jain version when they follow a Jain diet. */
+  function forMe(r) {
+    if (!isJain() || state.showOriginal === r.id) return r;
+    return R.jainVersion(r).recipe;
+  }
+  function jainNote(r, redraw) {
+    if (!isJain()) return null;
+    const j = R.jainVersion(r);
+    if (!j.ok) return h('div', { class: 'jain-note warn' }, h('b', null, 'Not suitable for a Jain diet. '), 'This recipe has meat, fish or egg.');
+    if (!j.swaps.length) return h('div', { class: 'jain-note' }, h('b', null, 'Jain friendly. '), 'No changes needed.');
+    const original = state.showOriginal === r.id;
+    return h('div', { class: 'jain-note' },
+      h('b', null, original ? 'Showing the original recipe. ' : 'Jain version: ' + j.swaps.length + ' swap' + (j.swaps.length === 1 ? '' : 's') + '. '),
+      original ? null : h('span', null, j.swaps.map((x) => x.from + ' → ' + x.to).join(', ') + '. '),
+      h('button', { class: 'linkish', type: 'button', onclick: () => { state.showOriginal = original ? null : r.id; redraw(); } }, original ? 'Show Jain version' : 'Show original'));
+  }
+
+  function jainBadge(r) {
+    if (!isJain()) return null;
+    const j = R.jainVersion(r);
+    if (!j.ok) return h('div', { class: 'small-text muted' }, 'Not suitable for a Jain diet');
+    return h('div', { class: 'small-text muted' }, j.swaps.length ? 'Jain version: ' + j.swaps.length + ' swap' + (j.swaps.length === 1 ? '' : 's') : 'Jain friendly');
+  }
+
+  /* ---------- allergens ---------- */
+  const myAllergens = () => (state.user && state.user.prefs && state.user.prefs.allergens) || [];
+  /** Which of my allergens a recipe definitely contains (from ingredient names). */
+  function myHits(r) {
+    const mine = myAllergens();
+    if (!mine.length) return [];
+    return R.allergensFor(r).filter((a) => mine.includes(a.id));
+  }
+  const shortLabel = (a) => a.label.replace(/ \(.*\)$/, '');
+
+  function allergenPanel(r) {
+    const found = R.allergensFor(r);
+    const mine = myAllergens();
+    return h('section', { class: 'allergens', 'aria-label': 'Allergens' },
+      h('h2', null, icon('alert'), ' Allergens'),
+      found.length
+        ? h('ul', { class: 'allergen-list' }, found.map((a) => h('li', { class: 'allergen' + (mine.includes(a.id) ? ' mine' : '') + (a.maybe ? ' maybe' : '') },
+            h('b', null, shortLabel(a) + (a.maybe ? ' (check label)' : '')),
+            mine.includes(a.id) ? h('span', { class: 'flag' }, 'Your allergen') : null,
+            h('div', { class: 'small-text muted' }, 'From: ' + a.items.join(', ')))))
+        : h('p', { class: 'muted' }, 'None of the 14 common allergens found in the ingredient names.'),
+      h('p', { class: 'small-text muted' }, 'Worked out from ingredient names only. Always check the labels of the products you use, especially when you cook for someone with an allergy.'));
+  }
+
   function photo(r, cls) {
     if (!r.image) return null;
     return h('img', { class: cls, src: r.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } });
+  }
+  function photoCredit(r) {
+    if (!r.image || !r.imageCredit) return null;
+    return h('p', { class: 'photo-credit' }, r.imageCreditUrl
+      ? h('a', { href: r.imageCreditUrl, target: '_blank', rel: 'noopener noreferrer nofollow' }, r.imageCredit) : r.imageCredit);
   }
   function sourceLink(r) {
     if (!r.source) return null;
     let host = '';
     try { host = new URL(r.source).hostname.replace(/^www\./, ''); } catch (e) { return null; }
     return h('p', { class: 'small-text muted' }, 'Source: ', h('a', { href: r.source, target: '_blank', rel: 'noopener noreferrer nofollow' }, host));
+  }
+
+  async function addSampleRecipes() {
+    try {
+      const res = await api('/samples/copy', 'POST');
+      await loadAll();
+      toast(res.added ? 'Added ' + res.added + ' sample recipe' + (res.added === 1 ? '' : 's') : 'You already have all the sample recipes');
+      return true;
+    } catch (e) { toast(e.message, true); return false; }
   }
 
   function accessBadge(r) {
@@ -412,8 +488,10 @@
 
   /* =============================== recipe detail =============================== */
   function viewRecipe(app, id) {
-    const r = recipeById(id);
-    if (!r) return notFound(app);
+    const base = recipeById(id);
+    if (!base) return notFound(app);
+    if (state.showOriginal && state.showOriginal !== id) state.showOriginal = null;
+    const r = forMe(base);
     setChrome({ title: 'Recipe', nav: 'recipes', back: true });
     let servings = r.servings;
     const body = h('div');
@@ -424,7 +502,7 @@
       append(body,
         h('h3', { class: 'section-head' }, 'Ingredients'),
         h('ul', { class: 'ing-list' }, r.ingredients.map((ing) =>
-          h('li', null,
+          h('li', { class: ing.jainFrom ? 'swapped' : null },
             h('span', { class: 'qty' }, R.fmtAmount(ing.amount * f, ing.unit)),
             h('span', null, ing.name, ing.prep ? h('div', { class: 'prep' }, ing.prep) : null)))),
         h('h3', { class: 'section-head' }, 'Method'),
@@ -435,13 +513,14 @@
               s.title ? h('b', null, s.title) : null,
               h('div', null, stepNodes(s.text, r.ingredients, f)),
               s.timerSeconds ? h('div', { class: 'step-time' }, icon('clock', 14), R.fmtDuration(s.timerSeconds)) : null)))),
-        r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null);
+        r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null,
+        allergenPanel(r));
     }
 
     function openMoreActions() {
       const close = openSheet('More actions', h('div', { class: 'stack' },
         h('button', { class: 'btn big', type: 'button', onclick: () => { close(); copyOrShow(R.recipeToText(r, servings), 'recipe'); } }, icon('copy'), 'Copy as text'),
-        r.access !== 'owner' ? h('button', { class: 'btn big', type: 'button', onclick: () => { close(); copyRecipe(r); } }, icon('plus'), 'Save a copy') : null,
+        r.access !== 'owner' ? h('button', { class: 'btn big', type: 'button', onclick: () => { close(); copyRecipe(base); } }, icon('plus'), 'Save a copy') : null,
         r.access !== 'owner' ? h('button', { class: 'btn big danger', type: 'button', onclick: () => { close(); leaveShare(r); } }, icon('trash'), 'Remove from my list') : null,
         r.access === 'owner' ? h('button', { class: 'btn big danger', type: 'button', onclick: () => { close(); deleteRecipe(r); } }, icon('trash'), 'Delete recipe') : null));
     }
@@ -451,15 +530,18 @@
 
     append(app,
       photo(r, 'hero-photo'),
+      photoCredit(r),
+      myHits(r).length ? h('div', { class: 'allergen-warn big' }, icon('alert', 16), ' Contains your allergens: ' + myHits(r).map(shortLabel).join(', ').toLowerCase()) : null,
       h('h2', { class: 'detail-title' }, r.title),
       r.description ? h('p', { class: 'muted' }, r.description) : null,
       sourceLink(r),
-      h('div', null, tagEls(r)),
-      h('div', { class: 'row between mt-12' },
+      h('div', { class: 'tag-row' }, tagEls(r)),
+      jainNote(base, render),
+      h('div', { class: 'row between servings-row' },
         h('div', null, h('div', { class: 'small-text muted' }, 'Servings'),
           stepper(servings, 1, 50, (v) => { servings = v; draw(); })),
         h('div', { class: 'small-text muted' }, R.totalSeconds(r) ? R.fmtDuration(R.totalSeconds(r)) + ' of timers' : '')),
-      h('div', { class: 'stack mt-16' },
+      h('div', { class: 'stack actions' },
         h('div', { class: 'row' },
           h('button', { class: 'btn primary big', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + servings + '/new') }, icon('play'), 'Start cooking')),
         resumable ? h('button', { class: 'btn big', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + saved.servings + '/resume') },
@@ -551,9 +633,7 @@
             h('input', { type: 'number', min: '1', max: '50', inputmode: 'numeric', value: String(draft.servings), oninput: (e) => { draft.servings = Math.max(1, parseInt(e.target.value, 10) || 1); dirty = true; } })),
           h('label', { class: 'field grow' }, h('span', null, 'Tags (comma separated)'),
             h('input', { type: 'text', value: tagsText, placeholder: 'vegetarian, curry', oninput: (e) => { tagsText = e.target.value; dirty = true; } }))),
-        draft.image ? h('img', { class: 'edit-photo mt-12', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
-        h('label', { class: 'field' }, h('span', null, 'Photo link (optional)'),
-          h('input', { type: 'url', value: draft.image || '', placeholder: 'https://…jpg', onchange: (e) => { draft.image = e.target.value.trim(); dirty = true; draw(); } })));
+        photoEditor(draft, () => { dirty = true; draw(); }));
 
       append(form, h('h2', null, 'Ingredients'));
       draft.ingredients.forEach((ing, i) => {
@@ -627,6 +707,8 @@
         steps: draft.steps.filter((s) => s.text.trim()).map((s) => ({ title: (s.title || '').trim(), text: s.text.trim(), timerSeconds: Number(s.timerSeconds) || 0 })),
         notes: (draft.notes || '').trim(),
         image: (draft.image || '').trim(),
+        imageCredit: draft.imageCredit || '',
+        imageCreditUrl: draft.imageCreditUrl || '',
         source: draft.source || '',
       };
       if (!payload.title) { toast('Please add a title', true); return; }
@@ -657,47 +739,128 @@
     draw();
   }
 
-  /* "Start from" panel on a new recipe: a web link, or just a dish name for the AI to write up. */
+  /* Photo on the edit page: upload your own, find a free one, or paste a link. */
+  function photoEditor(draft, redraw) {
+    const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        toast('Uploading photo…');
+        const data = await shrinkImage(f, 1400, 0.82);
+        const res = await api('/photos', 'POST', { data });
+        Object.assign(draft, { image: res.url, imageCredit: '', imageCreditUrl: '' });
+        redraw();
+      } catch (err) { toast(err.message || 'Could not use that photo', true); }
+    } });
+    return h('div', { class: 'field' }, h('span', null, 'Photo'),
+      draft.image ? h('img', { class: 'edit-photo', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
+      draft.image && draft.imageCredit ? h('p', { class: 'photo-credit' }, draft.imageCredit) : null,
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn small', type: 'button', onclick: () => file.click() }, icon('upload'), draft.image ? 'Replace with my photo' : 'Upload my photo'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => openPhotoSearch(draft.title, (p) => { Object.assign(draft, { image: p.url, imageCredit: p.credit, imageCreditUrl: p.creditUrl }); redraw(); }) }, icon('eye'), 'Find a photo'),
+        draft.image ? h('button', { class: 'btn small danger', type: 'button', onclick: () => { Object.assign(draft, { image: '', imageCredit: '', imageCreditUrl: '' }); redraw(); } }, 'Remove') : null),
+      file);
+  }
+
+  /* Resize a photo in the browser so uploads stay small. Returns base64 JPEG. */
+  function shrinkImage(fileObj, maxSide, quality) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(fileObj);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * scale);
+        c.height = Math.round(img.naturalHeight * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        let q = quality;
+        let out = c.toDataURL('image/jpeg', q);
+        while (out.length > 1100 * 1024 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+        resolve(out);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file is not a photo this browser can read')); };
+      img.src = url;
+    });
+  }
+
+  function openPhotoSearch(initial, onPick) {
+    const input = h('input', { type: 'search', value: initial || '', placeholder: 'e.g. palak paneer', 'aria-label': 'Search photos' });
+    const grid = h('div', { class: 'photo-grid' });
+    const status = h('p', { class: 'small-text muted' }, 'Free photos from Wikimedia Commons. The credit is saved with the recipe.');
+    async function search(e) {
+      if (e) e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      status.textContent = 'Searching…';
+      grid.textContent = '';
+      try {
+        const res = await api('/photos/search?q=' + encodeURIComponent(q));
+        status.textContent = res.results.length ? 'Tap a photo to use it.' : 'No photos found. Try a simpler name.';
+        res.results.forEach((p) => grid.append(h('button', { class: 'photo-pick', type: 'button', 'aria-label': 'Use photo: ' + p.title, onclick: () => { close(); onPick(p); } },
+          h('img', { src: p.url, alt: p.title, loading: 'lazy', referrerpolicy: 'no-referrer' }))));
+      } catch (err) { status.textContent = err.message; }
+    }
+    const close = openSheet('Find a photo', h('div', { class: 'stack' },
+      h('form', { class: 'row', onsubmit: search }, input, h('button', { class: 'btn primary', type: 'submit' }, 'Search')),
+      status, grid,
+      h('button', { class: 'btn big', type: 'button', onclick: () => close() }, 'Cancel')));
+    if (input.value) search();
+  }
+
+  /* "Start from" panel on a new recipe: web/YouTube link, pasted caption/text, or dish name. */
   function importPanel(onResult) {
     let mode = 'url';
+    let lastUrl = '';
     const wrap = h('div', { class: 'card import-card' });
     function draw() {
       wrap.textContent = '';
-      const input = h('input', mode === 'url'
-        ? { type: 'url', inputmode: 'url', placeholder: 'https://… recipe page', 'aria-label': 'Recipe web address', autocomplete: 'off' }
-        : { type: 'text', placeholder: 'e.g. Butter chicken, Tiramisu', 'aria-label': 'Dish name', maxlength: '120', autocomplete: 'off' });
+      const input = mode === 'url'
+        ? h('input', { type: 'url', inputmode: 'url', value: lastUrl, placeholder: 'https://… recipe, YouTube or Shorts link', 'aria-label': 'Recipe web address', autocomplete: 'off' })
+        : mode === 'text'
+          ? h('textarea', { rows: 4, placeholder: 'Paste an Instagram/TikTok caption, transcript, or copied recipe', 'aria-label': 'Recipe text' })
+          : h('input', { type: 'text', placeholder: 'e.g. Chilli paneer, Gobi manchurian', 'aria-label': 'Dish name', maxlength: '120', autocomplete: 'off' });
       const status = h('p', { class: 'small-text muted', 'aria-live': 'polite' },
-        mode === 'url' ? 'Imports ingredients, servings, steps and photo'
-          : 'Writes a recipe from a dish name using your AI provider in Settings');
-      const btn = h('button', { class: 'btn primary', type: 'submit' }, mode === 'url' ? 'Import' : 'Write recipe');
+        mode === 'url' ? 'Imports webpages, YouTube, and YouTube Shorts (Gemini key needed for video)'
+          : mode === 'text' ? 'Paste a caption or transcript from Instagram, TikTok, or any message'
+            : 'Writes a recipe from a dish name using your AI provider in Settings');
+      const btn = h('button', { class: 'btn primary', type: 'submit' },
+        mode === 'url' ? 'Import' : mode === 'text' ? 'Extract recipe' : 'Write recipe');
       async function run(e, forceAi) {
         if (e) e.preventDefault();
         const v = input.value.trim();
         if (!v) { input.focus(); return; }
+        if (mode === 'url') lastUrl = v;
         btn.disabled = true;
-        status.textContent = mode === 'url' ? 'Reading the page…' : 'Writing the recipe. This can take up to a minute…';
+        status.textContent = mode === 'url' ? 'Reading link…' : mode === 'text' ? 'Extracting recipe…' : 'Writing the recipe. This can take up to a minute…';
         status.className = 'small-text muted';
         try {
           const res = mode === 'url'
             ? await api('/import/url', 'POST', { url: v, mode: forceAi ? 'ai' : 'auto' })
-            : await api('/import/dish', 'POST', { name: v, servings: 4 });
+            : mode === 'text'
+              ? await api('/import/text', 'POST', { text: v, source: lastUrl })
+              : await api('/import/dish', 'POST', { name: v, servings: 4 });
           onResult(res.recipe, res.via);
-          status.textContent = res.via === 'ai' ? 'Done, using your AI provider. Check the details below.' : 'Done. Check the details below.';
+          status.textContent = res.via === 'ai' ? 'Done, using your AI provider. Check the details below' : 'Done. Check the details below';
         } catch (err) {
           status.textContent = err.message;
           status.className = 'small-text error-text';
           if (/Settings/.test(err.message)) status.append(' ', h('button', { class: 'linkish', type: 'button', onclick: openSettings }, 'Open Settings'));
+          if (/Paste text/.test(err.message)) status.append(' ', h('button', { class: 'linkish', type: 'button', onclick: () => { mode = 'text'; draw(); } }, 'Switch to Paste text'));
         } finally { btn.disabled = false; }
       }
+      const formEl = mode === 'text'
+        ? h('form', { class: 'stack', onsubmit: (e) => run(e, false) }, input, btn)
+        : h('form', { class: 'row', onsubmit: (e) => run(e, false) }, input, btn);
       wrap.append(
-        h('div', { class: 'row between' },
+        h('div', { class: 'row between wrap' },
           h('b', null, 'Start from'),
-          h('div', { class: 'chips', role: 'group', 'aria-label': 'Start from' },
-            [['url', 'Web link'], ['dish', 'Dish name']].map(([v, label]) => h('button', {
+          h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Start from' },
+            [['url', 'Web / YouTube'], ['text', 'Paste text'], ['dish', 'Dish name']].map(([v, label]) => h('button', {
               class: 'chip' + (mode === v ? ' on' : ''), type: 'button', 'aria-pressed': String(mode === v),
               onclick: () => { mode = v; draw(); },
             }, label)))),
-        h('form', { class: 'row', onsubmit: (e) => run(e, false) }, input, btn),
+        formEl,
         status);
     }
     draw();
@@ -743,7 +906,7 @@
             h('button', { class: 'btn small danger', type: 'button', onclick: () => { state.plan.items = state.plan.items.filter((x) => x.id !== it.id); savePlan(); draw(); } }, 'Remove'))));
       });
 
-      const list = R.buildShoppingList(valid, state.recipes);
+      const list = R.buildShoppingList(valid, state.recipes.map((x) => (isJain() ? R.jainVersion(x).recipe : x)));
       wrap.append(
         h('div', { class: 'card mt-12' },
           h('div', { class: 'muted' }, valid.length + (valid.length === 1 ? ' meal' : ' meals') + ' · ' + list.length + ' items to buy'),
@@ -797,7 +960,7 @@
     setChrome({ title: 'Shopping list', nav: 'shop' });
     if (!Array.isArray(state.plan.extras)) state.plan.extras = [];
     const valid = state.plan.items.filter((i) => recipeById(i.recipeId));
-    const list = R.buildShoppingList(valid, state.recipes);
+    const list = R.buildShoppingList(valid, state.recipes.map((x) => (isJain() ? R.jainVersion(x).recipe : x)));
     const mergedByAisle = R.groupByAisle(list).map((g) => {
       const byName = new Map();
       g.items.forEach((it) => {
@@ -849,6 +1012,38 @@
       draw();
     }
 
+    function openAgentShop() {
+      let storeId = 'ocado';
+      try { storeId = localStorage.getItem('rp-store') || 'ocado'; } catch (e) { /* ignore */ }
+      if (!R.SUPERMARKETS.some((s) => s.id === storeId)) storeId = 'ocado';
+      const box = h('div', { class: 'stack' });
+      const close = openSheet('Shop with AI agent', box);
+      function drawAgent() {
+        box.textContent = '';
+        const store = R.SUPERMARKETS.find((s) => s.id === storeId) || R.SUPERMARKETS[0];
+        const prompt = R.shoppingToAgentPrompt(list, state.plan.checked, { storeId, extras: state.plan.extras, skipChecked: true });
+        const ta = h('textarea', { rows: 8, readonly: true, 'aria-label': 'Agent shopping prompt' }, prompt);
+        append(box,
+          h('p', { class: 'muted small-text' }, 'Pick your supermarket, copy the prompt, and paste it into Gemini in Chrome, Claude in Chrome, or ChatGPT Agent. Aldi and Lidl do not offer direct UK grocery delivery sites.'),
+          h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Supermarket' },
+            R.SUPERMARKETS.map((s) => h('button', {
+              class: 'chip' + (storeId === s.id ? ' on' : ''), type: 'button', 'aria-pressed': String(storeId === s.id),
+              onclick: () => { storeId = s.id; try { localStorage.setItem('rp-store', storeId); } catch (e) { /* ignore */ } drawAgent(); },
+            }, s.name))),
+          ta,
+          h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
+            await copyText(prompt);
+            toast('Prompt copied for ' + store.name);
+            window.open(store.url, '_blank', 'noopener,noreferrer');
+            close();
+          } }, icon('cart'), 'Copy prompt & open ' + store.name),
+          h('button', { class: 'btn big', type: 'button', onclick: async () => {
+            await copyOrShow(prompt, 'shopping prompt');
+          } }, icon('copy'), 'Copy prompt only'));
+      }
+      drawAgent();
+    }
+
     function draw() {
       body.textContent = '';
       actionsRow.textContent = '';
@@ -869,7 +1064,8 @@
 
       const allChecked = total > 0 && done === total;
       append(actionsRow,
-        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(shopText(), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
+        h('button', { class: 'btn small primary', type: 'button', onclick: openAgentShop }, icon('cart'), 'Shop with AI agent'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(shopText(), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
         navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: 'Shopping list', text: shopText() }).catch(() => {}) }, 'Share') : null,
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           const on = !allChecked;
@@ -941,7 +1137,7 @@
       append(body,
         h('h2', { class: 'section-head' }, 'Ingredients'),
         h('ul', { class: 'ing-list' }, r.ingredients.map((ing) =>
-          h('li', null,
+          h('li', { class: ing.jainFrom ? 'swapped' : null },
             h('span', { class: 'qty' }, R.fmtAmount(ing.amount * f, ing.unit)),
             h('span', null, ing.name, ing.prep ? h('div', { class: 'prep' }, ing.prep) : null)))),
         h('h2', { class: 'section-head' }, 'Method'),
@@ -952,16 +1148,18 @@
               s.title ? h('b', null, s.title) : null,
               h('div', null, stepNodes(s.text, r.ingredients, f)),
               s.timerSeconds ? h('div', { class: 'step-time' }, icon('clock', 14), R.fmtDuration(s.timerSeconds)) : null)))),
-        r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null);
+        r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null,
+        allergenPanel(r));
     }
     append(app, h('div', { class: 'public-wrap view-enter' },
       h('p', { class: 'muted small-text' }, icon('chef-hat', 16), ' Shared by ' + r.ownerName + ' on Recipe Planner'),
       photo(r, 'hero-photo'),
+      photoCredit(r),
       h('h1', { class: 'detail-title' }, r.title),
       r.description ? h('p', { class: 'muted' }, r.description) : null,
       sourceLink(r),
-      h('div', null, tagEls(r)),
-      h('div', { class: 'row between mt-12' },
+      h('div', { class: 'tag-row' }, tagEls(r)),
+      h('div', { class: 'row between servings-row' },
         h('div', null, h('div', { class: 'small-text muted' }, 'Servings'),
           stepper(servings, 1, 50, (v) => { servings = v; draw(); })),
         h('div', { class: 'small-text muted' }, R.totalSeconds(r) ? R.fmtDuration(R.totalSeconds(r)) + ' of timers' : '')),
@@ -1181,6 +1379,69 @@
     }
     if (state.user.role === 'admin') drawAdmin();
 
+    // Admins: choose which of their recipes everyone can add as samples.
+    const sampleAdminBox = h('div', { class: 'stack' });
+    function drawSampleAdmin() {
+      sampleAdminBox.textContent = '';
+      if (state.user.role !== 'admin') return;
+      const mine = state.recipes.filter((r) => r.access === 'owner').sort((a, b) => a.title.localeCompare(b.title));
+      if (!mine.length) return;
+      const picked = new Set(mine.filter((r) => r.sample).map((r) => r.id));
+      const list = h('div', { class: 'sample-list' });
+      const count = h('span', { class: 'small-text muted' });
+      const sync = () => { count.textContent = picked.size + ' of ' + mine.length + ' offered as samples'; };
+      function drawList() {
+        list.textContent = '';
+        mine.forEach((r) => list.append(h('label', { class: 'shop-item' },
+          h('input', { type: 'checkbox', checked: picked.has(r.id), onchange: (e) => { if (e.target.checked) picked.add(r.id); else picked.delete(r.id); sync(); } }),
+          h('div', { class: 'what' }, r.title))));
+        sync();
+      }
+      const save = async () => {
+        try {
+          await api('/admin/samples', 'PUT', { ids: Array.from(picked) });
+          state.recipes.forEach((r) => { if (r.access === 'owner') r.sample = picked.has(r.id); });
+          toast('Sample recipes saved');
+        } catch (e) { toast(e.message, true); }
+      };
+      sampleAdminBox.append(
+        h('h3', null, 'Recipes offered as samples'),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'btn small', type: 'button', onclick: () => { mine.forEach((r) => picked.add(r.id)); drawList(); } }, 'Select all'),
+          h('button', { class: 'btn small', type: 'button', onclick: () => { picked.clear(); drawList(); } }, 'Select none'),
+          count),
+        list,
+        h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save samples'));
+      drawList();
+    }
+    drawSampleAdmin();
+
+    const allergenBox = h('div', { class: 'stack' });
+    function drawAllergens() {
+      allergenBox.textContent = '';
+      const prefs = state.user.prefs || { allergens: [], hideAllergens: false };
+      const save = async (next) => {
+        try { const r = await api("/account/prefs", "PUT", next); state.user = r.user; drawAllergens(); render(); }
+        catch (e) { toast(e.message, true); }
+      };
+      allergenBox.append(
+        h('p', { class: 'small-text muted' }, 'Tap the allergens you avoid. Recipes that contain them are marked.'),
+        h('div', { class: 'chips wrap-chips', role: 'group', 'aria-label': 'My allergens' }, R.ALLERGENS.map((a) => {
+          const on = prefs.allergens.includes(a.id);
+          return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
+            onclick: () => save({ allergens: on ? prefs.allergens.filter((x) => x !== a.id) : prefs.allergens.concat(a.id) }) }, shortLabel(a));
+        })),
+        h('label', { class: 'toggle-row' },
+          h('input', { type: 'checkbox', checked: prefs.hideAllergens, onchange: (e) => save({ hideAllergens: e.target.checked }) }),
+          h('span', null, 'Hide recipes that contain my allergens')),
+        h('h3', null, 'Diet'),
+        h('label', { class: 'toggle-row' },
+          h('input', { type: 'checkbox', checked: !!prefs.jain, onchange: (e) => save({ jain: e.target.checked }) }),
+          h('span', null, 'I follow a Jain diet')),
+        h('p', { class: 'set-hint' }, 'Recipes show Jain swaps: no onion, garlic, potato, carrot or other root vegetables, mushrooms, honey or alcohol. Cooking mode and the shopping list use the swapped ingredients.'));
+    }
+    drawAllergens();
+
     const aiBox = h('div', { class: 'stack' });
     async function drawAi() {
       let ai;
@@ -1253,7 +1514,11 @@
           close();
           render();
         } catch (e) { toast(e.message, true); }
-      } }, 'Restore starter recipes'));
+      } }, 'Restore starter recipes'),
+      h('p', { class: 'muted small-text' }, 'Sample recipes are ready-made dishes to start with. You get your own copy to change as you like.'),
+      h('button', { class: 'btn big', type: 'button', onclick: async () => {
+        if (await addSampleRecipes()) { close(); render(); }
+      } }, icon('book'), 'Add sample recipes to my account'));
 
     const close = openSheet('Settings', h('div', { class: 'stack' },
       h('h3', null, 'Theme'),
@@ -1265,9 +1530,10 @@
       } }, 'Save')),
       pwBox,
       inviteBox,
+      settingsGroup('Diet and allergens', allergenBox),
       settingsGroup('AI assistant', aiBox),
-      state.user.role === 'admin' ? settingsGroup('People & admin', adminBox) : null,
-      settingsGroup('Backup & starter recipes', backupBox),
+      state.user.role === 'admin' ? settingsGroup('People & admin', h('div', { class: 'stack' }, sampleAdminBox, adminBox)) : null,
+      settingsGroup('Recipes, samples & backup', backupBox),
       h('p', { class: 'muted small-text' }, 'Tip: on your phone use “Add to Home Screen” to open this like an app. Your recipes are private to your account until you share them.'),
       h('button', { class: 'btn danger big', type: 'button', onclick: logout }, 'Log out')));
   }
@@ -1555,8 +1821,9 @@
   }
 
   function viewCook(app, id, servingsParam, mode) {
-    const recipe = recipeById(id);
-    if (!recipe || !recipe.steps.length) return notFound(app);
+    const found = recipeById(id);
+    if (!found || !found.steps.length) return notFound(app);
+    const recipe = forMe(found);
     const servings = Math.max(1, parseInt(servingsParam, 10) || recipe.servings);
     const saved = loadCook();
     const resume = mode === 'resume' && saved && saved.recipeId === id;

@@ -128,18 +128,21 @@ function cleanRecipe(input, id) {
 }
 
 /* A photo is either one uploaded to this server (/photos/<id>.jpg) or an https link. */
-const LOCAL_PHOTO = /^\/photos\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+// /photos/<id> is the current form; /api/photos/<id> came from an earlier upload route.
+const LOCAL_PHOTO = /^\/(api\/)?photos\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/;
 function cleanImage(v) {
   if (typeof v === 'string' && LOCAL_PHOTO.test(v)) return v;
   return cleanUrl(v, 'Image link');
 }
 
 /* An optional https link (dish photo, page the recipe came from). Plain http is upgraded, since the app runs on https. */
-function cleanUrl(v, label) {
+function cleanUrl(v, label, allowLocalPhoto) {
   if (v === undefined || v === null || v === '') return '';
   if (typeof v !== 'string' || v.length > 1000) throw new HttpError(400, label + ' is too long');
+  const trimmed = v.trim();
+  if (allowLocalPhoto && /^\/api\/photos\/[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$/.test(trimmed)) return trimmed;
   let u;
-  try { u = new URL(v.trim()); } catch (e) { throw new HttpError(400, label + ' must be a full web address'); }
+  try { u = new URL(trimmed); } catch (e) { throw new HttpError(400, label + ' must be a full web address'); }
   if (u.protocol === 'http:') u.protocol = 'https:';
   if (u.protocol !== 'https:') throw new HttpError(400, label + ' must start with https://');
   return u.toString();
@@ -361,6 +364,9 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -937,6 +943,13 @@ route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(asyn
   return importer.generateRecipe(aiConfigOf(user), name, body && body.servings);
 }));
 
+route('POST', '/api/import/text', true, async ({ user, body }) => runImport(async () => {
+  const text = str(body && body.text, 40000, 'Recipe text', true);
+  const source = cleanUrl(body && body.source, 'Source link');
+  importLimit(user);
+  return importer.importFromText(text, aiConfigOf(user), source);
+}));
+
 /* --- personal preferences (allergens) --- */
 route('PUT', '/api/account/prefs', true, async ({ user, body }) => {
   if (!body || typeof body !== 'object') throw new HttpError(400, 'Missing details');
@@ -959,10 +972,11 @@ const PHOTO_TYPES = [['jpg', [0xff, 0xd8, 0xff]], ['png', [0x89, 0x50, 0x4e, 0x4
 route('POST', '/api/photos', true, async ({ user, body }) => {
   if (photoHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many uploads. Try again later.');
   photoHits.add('u:' + user.id);
-  const data = body && typeof body.data === 'string' ? body.data.replace(/^data:image\/[a-z]+;base64,/, '') : '';
+  const sent = body && (typeof body.data === 'string' ? body.data : typeof body.dataUrl === 'string' ? body.dataUrl : '');
+  const data = sent ? sent.replace(/^data:image\/[a-z]+;base64,/, '') : '';
   if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Send the photo as base64 data');
   const buf = Buffer.from(data, 'base64');
-  if (buf.length < 100 || buf.length > 900 * 1024) throw new HttpError(400, 'The photo must be under 900 KB');
+  if (buf.length < 16 || buf.length > 900 * 1024) throw new HttpError(400, 'The photo must be under 900 KB');
   const type = PHOTO_TYPES.find(([, magic]) => magic.every((b, i) => buf[i] === b));
   if (!type) throw new HttpError(400, 'Only JPEG, PNG or WebP photos are accepted');
   fs.mkdirSync(PHOTO_DIR, { recursive: true });
@@ -978,6 +992,18 @@ route('GET', '/api/photos/search', true, async ({ req, user }) => runImport(asyn
   photoHits.add('u:' + user.id);
   return { results: await importer.searchPhotos(q) };
 }));
+
+/* Photos uploaded through the earlier /api/photos route. */
+route('GET', '/api/photos/:name', false, ({ req, res, params }) => {
+  if (!/^[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$/.test(params.name)) throw new HttpError(404, 'Not found');
+  const file = path.join(PHOTO_DIR, params.name);
+  let stat;
+  try { stat = fs.statSync(file); } catch (e) { throw new HttpError(404, 'Not found'); }
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, headersFor(req, { 'Content-Type': type, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=31536000, immutable' }));
+  fs.createReadStream(file).pipe(res);
+  return reply(200, null);
+});
 
 /* --- plan --- */
 route('GET', '/api/plan', true, ({ user }) => planFor(user));
@@ -1140,6 +1166,7 @@ async function handleApi(req, res, pathname) {
 
   const body = method === 'POST' || method === 'PUT' ? await readBody(req) : undefined;
   const result = await matched.fn({ req, res, user, params, body });
+  if (res.headersSent) return;
   if (result instanceof Reply) return sendJson(req, res, result.status, result.body, result.headers);
   return sendJson(req, res, 200, result);
 }

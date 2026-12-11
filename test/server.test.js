@@ -9,7 +9,32 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.SETUP_CODE = 'TEST-SETUP-CODE';
 process.env.REGISTER_LIMIT = '100';
-const { createServer, ready } = require('../server.js');
+// TEST_DATABASE_URL runs this suite against PostgreSQL. Its tables are dropped first.
+const PG_URL = process.env.TEST_DATABASE_URL || '';
+if (PG_URL) {
+  process.env.DATABASE_URL = PG_URL;
+  require('child_process').execFileSync(process.execPath, ['-e', `
+    const { Client } = require('pg');
+    const c = new Client({ connectionString: process.argv[1] });
+    c.connect().then(() => c.query('DROP TABLE IF EXISTS meta, users, recipes, plans, sessions, invites, resets')).then(() => c.end());
+  `, PG_URL], { cwd: path.join(__dirname, '..'), stdio: 'inherit' });
+} else {
+  delete process.env.DATABASE_URL;
+}
+const { createServer, ready, closeStore } = require('../server.js');
+
+/** Everything the server has stored, as text. */
+async function stored() {
+  if (!PG_URL) return fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8');
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: PG_URL });
+  await c.connect();
+  try {
+    const parts = [];
+    for (const t of ['meta', 'users', 'recipes', 'plans', 'sessions', 'invites', 'resets']) parts.push(JSON.stringify((await c.query('SELECT * FROM ' + t)).rows));
+    return parts.join('\n');
+  } finally { await c.end(); }
+}
 
 let server;
 let base;
@@ -22,6 +47,7 @@ test.before(async () => {
 });
 test.after(async () => {
   await new Promise((r) => server.close(r));
+  await closeStore();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -87,12 +113,14 @@ test('register the first account: admin, owns all starters, setup code is delete
   assert.match(r.headers.get('set-cookie'), /SameSite=Lax/);
   assert.equal(fs.existsSync(path.join(dataDir, 'setup-code.txt')), false);
   const list = await owner.call('GET', '/api/recipes');
-  assert.equal(list.json.length, 6);
+  assert.equal(list.json.length, 11);
   assert.ok(list.json.every((x) => x.access === 'owner'));
   ownerRecipeId = list.json[0].id;
   // the passwords never leave the server
   assert.equal(JSON.stringify(r.json).includes('passHash'), false);
-  assert.equal(JSON.stringify(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8')).includes(PW), false);
+  const all = await stored();
+  assert.equal(all.includes(PW), false);
+  assert.ok(all.includes('passHash'), 'the store holds the account');
 });
 
 test('no more first-account sign-ups, and sign-up without an invite is refused', async () => {
@@ -328,7 +356,7 @@ test('export only includes your own recipes; import merges into your account', a
   assert.equal(imp.status, 200);
   assert.equal(imp.json.count, 2);
   const rs = await cara.call('POST', '/api/restore-starters', {});
-  assert.equal(rs.json.added, 6);
+  assert.equal(rs.json.added, 11);
   assert.equal((await cara.call('POST', '/api/restore-starters', {})).json.added, 0);
 });
 
@@ -396,7 +424,8 @@ test('AI settings: key is stored encrypted and never returned; bad input is refu
   assert.equal(saved.json.hasKey, true);
   assert.ok(saved.json.model);
   assert.equal(JSON.stringify(saved.json).includes('SECRET-KEY-123'), false);
-  const db = fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8');
+  const db = await stored();
+  assert.ok(db.includes('keyEnc'), 'the store holds the encrypted key');
   assert.equal(db.includes('SECRET-KEY-123'), false);
   // keeping the saved key while changing the model
   assert.equal((await owner.call('PUT', '/api/account/ai', { provider: 'gemini', model: 'other-model' })).json.model, 'other-model');
@@ -433,4 +462,61 @@ test('plan saves and validates ad-hoc extra shopping items', async () => {
   const got = await owner.call('GET', '/api/plan');
   assert.equal(got.json.extras[0].name, 'Sourdough bread');
   assert.equal((await owner.call('PUT', '/api/plan', { items: [], checked: {}, extras: [{ id: 'e2', name: '' }] })).status, 400);
+});
+
+test('local photo upload and paste-text import endpoints validate input', async () => {
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=';
+  const up = await owner.call('POST', '/api/photos', { dataUrl: tinyPng });
+  assert.equal(up.status, 201);
+  assert.match(up.json.url, /^\/photos\/[a-f0-9-]{36}\.png$/);
+  const rec = await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: up.json.url }));
+  assert.equal(rec.status, 201);
+  assert.equal(rec.json.image, up.json.url);
+  assert.equal((await owner.call('POST', '/api/photos', { dataUrl: 'data:text/plain;base64,aGk=' })).status, 400);
+  const txt = await owner.call('POST', '/api/import/text', { text: '100g pasta, 2 cloves garlic, boil pasta and toss in olive oil' });
+  assert.equal(txt.status, 422);
+  assert.match(txt.json.error, /Settings/);
+});
+
+test('sample recipes: admin offers recipes, another user adds copies once', async () => {
+  const mk = await owner.call('POST', '/api/recipes', Object.assign(sample(), { title: 'Sample Soup' }));
+  const other = client();
+  // only admins can choose samples
+  const inv = await owner.call('POST', '/api/invites', {});
+  assert.equal((await other.call('POST', '/api/register', { name: 'Sam', email: 'sam@example.com', password: PW, invite: inv.json.token })).status, 201);
+  assert.equal((await other.call('PUT', '/api/admin/samples', { ids: [] })).status, 403);
+  assert.equal((await owner.call('PUT', '/api/admin/samples', { ids: [mk.json.id] })).json.count, 1);
+  const first = await other.call('POST', '/api/samples/copy', {});
+  assert.ok(first.json.added >= 1);
+  const mine = (await other.call('GET', '/api/recipes')).json;
+  const copy = mine.find((r) => r.title === 'Sample Soup');
+  assert.equal(copy.access, 'owner');
+  assert.notEqual(copy.id, mk.json.id);
+  assert.equal((await other.call('POST', '/api/samples/copy', {})).json.added, 0);
+});
+
+test('allergen preferences are saved per user and only known allergens are kept', async () => {
+  const r = await owner.call('PUT', '/api/account/prefs', { allergens: ['milk', 'nuts', 'nonsense'], hideAllergens: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.user.prefs, { allergens: ['milk', 'nuts'], hideAllergens: true, jain: false });
+  assert.equal((await owner.call('PUT', '/api/account/prefs', { jain: true })).json.user.prefs.jain, true);
+  assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.allergens, ['milk', 'nuts']); // unchanged
+  assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.allergens, ['milk', 'nuts']);
+  await owner.call('PUT', '/api/account/prefs', { allergens: [], hideAllergens: false, jain: false });
+});
+
+test('photo upload: only small real images, served back, usable on a recipe', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]).toString('base64');
+  assert.equal((await anon.call('POST', '/api/photos', { data: jpeg })).status, 401);
+  assert.equal((await owner.call('POST', '/api/photos', { data: Buffer.from('<svg onload=alert(1)>' + 'x'.repeat(200)).toString('base64') })).status, 400);
+  const up = await owner.call('POST', '/api/photos', { data: 'data:image/jpeg;base64,' + jpeg });
+  assert.equal(up.status, 201);
+  assert.match(up.json.url, /^\/photos\/[0-9a-f-]{36}\.jpg$/);
+  const got = await fetch(base + up.json.url);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await fetch(base + '/photos/../db.json')).status, 404);
+  const rec = await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: up.json.url, imageCredit: 'Me' }));
+  assert.equal(rec.json.image, up.json.url);
+  assert.equal((await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: '/photos/../../etc/passwd' }))).status, 400);
 });
