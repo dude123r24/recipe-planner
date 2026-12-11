@@ -149,7 +149,7 @@
   /* =============================== state =============================== */
   const state = {
     recipes: [],
-    plan: { items: [], checked: {} },
+    plan: { items: [], checked: {}, extras: [] },
     search: '',
     tag: '',
     scope: 'all',
@@ -159,7 +159,7 @@
   };
 
   function resetClientState() {
-    state.recipes = []; state.plan = { items: [], checked: {} }; state.search = ''; state.tag = ''; state.scope = 'all';
+    state.recipes = []; state.plan = { items: [], checked: {}, extras: [] }; state.search = ''; state.tag = ''; state.scope = 'all';
     state.loaded = false; state.user = null;
     try { localStorage.removeItem('rp-cook'); } catch (e) { /* ignore */ }
     updateBadge();
@@ -178,7 +178,8 @@
   async function loadAll() {
     const [recipes, plan] = await Promise.all([api('/recipes'), api('/plan')]);
     state.recipes = recipes;
-    state.plan = plan;
+    state.plan = Object.assign({ items: [], checked: {}, extras: [] }, plan);
+    if (!Array.isArray(state.plan.extras)) state.plan.extras = [];
     state.loaded = true;
     updateBadge();
   }
@@ -196,10 +197,13 @@
   }
 
   function updateBadge() {
-    const b = $('#plan-badge');
     const n = state.plan.items.length;
-    b.textContent = String(n);
-    b.hidden = n === 0;
+    ['#plan-badge', '#plan-badge-top'].forEach((sel) => {
+      const b = $(sel);
+      if (!b) return;
+      b.textContent = String(n);
+      b.hidden = n === 0;
+    });
   }
 
   function addToPlan(recipeId) {
@@ -780,15 +784,19 @@
   }
 
   /* =============================== shopping list =============================== */
+  function fmtShopName(name, qtys) {
+    if (qtys.length !== 1 || qtys[0] !== '1') return name;
+    if (/chillies$/i.test(name)) return name.replace(/chillies$/i, 'chilli');
+    if (/leaves$/i.test(name)) return name.replace(/leaves$/i, 'leaf');
+    if (/(tomato|potato)es$/i.test(name)) return name.slice(0, -2);
+    if (/(carrot|lime|onion|clove|pepper|lemon|courgette|mushroom|aubergine|avocado)s$/i.test(name)) return name.slice(0, -1);
+    return name;
+  }
+
   function viewShop(app) {
     setChrome({ title: 'Shopping list', nav: 'shop' });
+    if (!Array.isArray(state.plan.extras)) state.plan.extras = [];
     const valid = state.plan.items.filter((i) => recipeById(i.recipeId));
-    if (!valid.length) {
-      app.append(h('div', { class: 'empty' }, emptyIcon('cart'),
-        h('p', null, 'Your shopping list is empty. Plan some meals first.'),
-        h('a', { class: 'btn primary', href: '#/plan' }, 'Plan meals')));
-      return;
-    }
     const list = R.buildShoppingList(valid, state.recipes);
     const mergedByAisle = R.groupByAisle(list).map((g) => {
       const byName = new Map();
@@ -805,17 +813,32 @@
     const isRowDone = (m) => m.keys.every((k) => state.plan.checked[k]);
     const titles = Array.from(new Set(valid.map((i) => recipeById(i.recipeId).title)));
     const summary = h('div', { class: 'muted' });
+    const actionsRow = h('div', { class: 'row wrap mt-12' });
     const body = h('div');
 
-    function updateSummary() {
-      const done = allMerged.filter(isRowDone).length;
-      summary.textContent = done + ' of ' + allMerged.length + ' items ticked';
+    const extraIn = h('input', { type: 'text', maxlength: '80', placeholder: 'Add extra item', 'aria-label': 'Add extra item' });
+    const addForm = h('form', { class: 'row mt-12', onsubmit: (e) => {
+      e.preventDefault();
+      const name = extraIn.value.trim();
+      if (!name) return;
+      state.plan.extras.push({ id: uid(), name, done: false });
+      extraIn.value = '';
+      savePlan();
+      draw();
+    } }, extraIn, h('button', { class: 'btn', type: 'submit' }, icon('plus'), 'Add'));
+
+    function shopText() {
+      const base = valid.length ? R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }) : '*Shopping list* 🛒';
+      const openExtras = state.plan.extras.filter((x) => !x.done);
+      if (!openExtras.length) return base;
+      return base + '\n\n*Extra items*\n' + openExtras.map((x) => '- ' + x.name).join('\n');
     }
 
-    const allBtn = h('button', { class: 'btn small', type: 'button', onclick: () => {
-      const tickAll = !allMerged.every(isRowDone);
-      setTicked(list, tickAll);
-    } });
+    function totalCounts() {
+      const total = allMerged.length + state.plan.extras.length;
+      const done = allMerged.filter(isRowDone).length + state.plan.extras.filter((x) => x.done).length;
+      return { total, done };
+    }
 
     function setTicked(items, on) {
       items.forEach((i) => {
@@ -828,35 +851,76 @@
 
     function draw() {
       body.textContent = '';
+      actionsRow.textContent = '';
+      const { total, done } = totalCounts();
+
+      if (!total) {
+        summary.hidden = true;
+        actionsRow.hidden = true;
+        body.append(h('div', { class: 'empty' }, emptyIcon('cart'),
+          h('p', null, 'Your shopping list is empty. Plan some meals or add an extra item above.'),
+          h('a', { class: 'btn primary', href: '#/plan' }, 'Plan meals')));
+        return;
+      }
+
+      summary.hidden = false;
+      actionsRow.hidden = false;
+      summary.textContent = done + ' of ' + total + ' items ticked';
+
+      const allChecked = total > 0 && done === total;
+      append(actionsRow,
+        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(shopText(), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
+        navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: 'Shopping list', text: shopText() }).catch(() => {}) }, 'Share') : null,
+        h('button', { class: 'btn small', type: 'button', onclick: () => {
+          const on = !allChecked;
+          list.forEach((i) => { if (on) state.plan.checked[i.key] = true; else delete state.plan.checked[i.key]; });
+          state.plan.extras.forEach((x) => { x.done = on; });
+          savePlan();
+          draw();
+        } }, allChecked ? 'Untick all' : 'Tick all'));
+
       mergedByAisle.forEach((g) => {
-        const done = g.items.filter(isRowDone).length;
-        const groupBox = h('input', { type: 'checkbox', checked: done === g.items.length, 'aria-label': 'Tick all in ' + g.aisle,
+        const gDone = g.items.filter(isRowDone).length;
+        const groupBox = h('input', { type: 'checkbox', checked: gDone === g.items.length, 'aria-label': 'Tick all in ' + g.aisle,
           onchange: (e) => setTicked(g.items, e.target.checked) });
-        groupBox.indeterminate = done > 0 && done < g.items.length;
+        groupBox.indeterminate = gDone > 0 && gDone < g.items.length;
         body.append(h('div', { class: 'aisle' },
-          h('label', { class: 'aisle-head' }, groupBox, h('h2', null, g.aisle), h('span', { class: 'small-text muted' }, done + '/' + g.items.length)),
+          h('label', { class: 'aisle-head' }, groupBox, h('h2', null, g.aisle), h('span', { class: 'small-text muted' }, gDone + '/' + g.items.length)),
           g.items.map((it) => {
             const checked = isRowDone(it);
-            const row = h('label', { class: 'shop-item' + (checked ? ' done' : '') },
+            return h('label', { class: 'shop-item' + (checked ? ' done' : '') },
               h('input', { type: 'checkbox', checked, onchange: (e) => setTicked([it], e.target.checked) }),
               h('div', { class: 'what' },
-                h('span', { class: 'qty' }, it.qtys.join(' + ') + ' '), it.name,
+                h('span', { class: 'qty' }, it.qtys.join(' + ') + ' '), fmtShopName(it.name, it.qtys),
                 h('div', { class: 'for' }, it.recipes.join(' · '))));
-            return row;
           })));
       });
-      updateSummary();
-      allBtn.textContent = allMerged.every(isRowDone) ? 'Untick all' : 'Tick all';
+
+      if (state.plan.extras.length) {
+        const exDone = state.plan.extras.filter((x) => x.done).length;
+        const exBox = h('input', { type: 'checkbox', checked: exDone === state.plan.extras.length, 'aria-label': 'Tick all extra items',
+          onchange: (e) => { state.plan.extras.forEach((x) => { x.done = e.target.checked; }); savePlan(); draw(); } });
+        exBox.indeterminate = exDone > 0 && exDone < state.plan.extras.length;
+        body.append(h('div', { class: 'aisle' },
+          h('label', { class: 'aisle-head' }, exBox, h('h2', null, 'Extra items'), h('span', { class: 'small-text muted' }, exDone + '/' + state.plan.extras.length)),
+          state.plan.extras.map((ex) => h('div', { class: 'shop-item extra-row' + (ex.done ? ' done' : '') },
+            h('label', { class: 'extra-label' },
+              h('input', { type: 'checkbox', checked: !!ex.done, onchange: (e) => { ex.done = e.target.checked; savePlan(); draw(); } }),
+              h('span', { class: 'what' }, ex.name)),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove ' + ex.name, onclick: () => {
+              state.plan.extras = state.plan.extras.filter((x) => x.id !== ex.id);
+              savePlan();
+              draw();
+            } }, icon('x', 16))))));
+      }
     }
 
     append(app,
       summary,
-      h('div', { class: 'row wrap mt-12' },
-        h('button', { class: 'btn small primary', type: 'button', onclick: () => copyOrShow(R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }), 'shopping list') }, icon('copy'), 'Copy for WhatsApp'),
-        navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: () => navigator.share({ title: 'Shopping list', text: R.shoppingToText(list, state.plan.checked, { recipeTitles: titles, skipChecked: true }) }).catch(() => {}) }, 'Share') : null,
-        allBtn),
+      actionsRow,
+      addForm,
       body,
-      h('p', { class: 'muted small-text mt-16' }, 'Quantities are added up across your planned meals. Counted items such as onions are rounded up. Water is left off.'));
+      valid.length ? h('p', { class: 'muted small-text mt-16' }, 'Quantities are added up across your planned meals. Counted items such as onions are rounded up. Water is left off.') : null);
     draw();
   }
 
@@ -874,13 +938,13 @@
     function draw() {
       body.textContent = '';
       const f = R.factorFor(r, servings);
-      body.append(
-        h('h2', null, 'Ingredients'),
+      append(body,
+        h('h2', { class: 'section-head' }, 'Ingredients'),
         h('ul', { class: 'ing-list' }, r.ingredients.map((ing) =>
           h('li', null,
             h('span', { class: 'qty' }, R.fmtAmount(ing.amount * f, ing.unit)),
             h('span', null, ing.name, ing.prep ? h('div', { class: 'prep' }, ing.prep) : null)))),
-        h('h2', null, 'Method'),
+        h('h2', { class: 'section-head' }, 'Method'),
         h('ol', { class: 'step-list' }, r.steps.map((s, i) =>
           h('li', null,
             h('span', { class: 'step-num' }, String(i + 1).padStart(2, '0')),
@@ -890,27 +954,27 @@
               s.timerSeconds ? h('div', { class: 'step-time' }, icon('clock', 14), R.fmtDuration(s.timerSeconds)) : null)))),
         r.notes ? h('div', { class: 'notes' }, h('b', null, 'Chef’s tips: '), r.notes) : null);
     }
-    app.append(h('div', { class: 'public-wrap' },
+    append(app, h('div', { class: 'public-wrap view-enter' },
       h('p', { class: 'muted small-text' }, icon('chef-hat', 16), ' Shared by ' + r.ownerName + ' on Recipe Planner'),
       photo(r, 'hero-photo'),
-      h('h2', { class: 'detail-title' }, r.title),
+      h('h1', { class: 'detail-title' }, r.title),
       r.description ? h('p', { class: 'muted' }, r.description) : null,
       sourceLink(r),
       h('div', null, tagEls(r)),
-      h('div', { class: 'row between' },
+      h('div', { class: 'row between mt-12' },
         h('div', null, h('div', { class: 'small-text muted' }, 'Servings'),
           stepper(servings, 1, 50, (v) => { servings = v; draw(); })),
         h('div', { class: 'small-text muted' }, R.totalSeconds(r) ? R.fmtDuration(R.totalSeconds(r)) + ' of timers' : '')),
-      r.mine ? null : h('button', { class: 'btn primary big', type: 'button', onclick: () => {
+      r.mine ? null : h('button', { class: 'btn primary big mt-12', type: 'button', onclick: () => {
         if (state.user) { saveShared(token); return; }
         try { sessionStorage.setItem('rp-save', token); } catch (e) { /* ignore */ }
         go('#/register');
       } }, icon('plus'), 'Save to my recipes'),
       h('div', { class: 'row wrap' },
-        h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(R.recipeToText(r, servings), 'recipe') }, 'Copy as text'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => copyOrShow(R.recipeToText(r, servings), 'recipe') }, icon('copy'), 'Copy as text'),
         state.user ? h('a', { class: 'btn small', href: '#/recipes' }, 'My recipes') : null),
       body,
-      state.user ? null : h('p', { class: 'muted small-text' }, 'Already have an account? ', h('a', { href: '#/login', onclick: () => { try { sessionStorage.setItem('rp-save', token); } catch (e) { /* ignore */ } } }, 'Log in to save it'))));
+      state.user ? null : h('p', { class: 'muted small-text mt-12' }, 'Already have an account? ', h('a', { href: '#/login', onclick: () => { try { sessionStorage.setItem('rp-save', token); } catch (e) { /* ignore */ } } }, 'Log in to save it'))));
     draw();
   }
 

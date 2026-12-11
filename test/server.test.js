@@ -423,3 +423,14 @@ test('recipes keep an https photo and source link; other schemes are refused', a
   assert.equal(ok.json.source, 'https://example.com/r');
   assert.equal((await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: 'javascript:alert(1)' }))).status, 400);
 });
+
+test('plan saves and validates ad-hoc extra shopping items', async () => {
+  const saved = await owner.call('PUT', '/api/plan', { items: [], checked: {}, extras: [{ id: 'e1', name: 'Sourdough bread', done: false }] });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.extras.length, 1);
+  assert.equal(saved.json.extras[0].name, 'Sourdough bread');
+  assert.equal(saved.json.extras[0].done, false);
+  const got = await owner.call('GET', '/api/plan');
+  assert.equal(got.json.extras[0].name, 'Sourdough bread');
+  assert.equal((await owner.call('PUT', '/api/plan', { items: [], checked: {}, extras: [{ id: 'e2', name: '' }] })).status, 400);
+});

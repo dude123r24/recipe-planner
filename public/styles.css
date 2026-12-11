@@ -111,6 +111,25 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .topbar h1 { font-size: 1.0625rem; }
 #btn-back:not([hidden]) + h1 { margin-left: 0; }
+.top-nav { display: none; align-items: center; gap: 4px; margin-right: 4px; }
+.top-nav a {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; min-height: 36px;
+  border-radius: var(--r-ctl); text-decoration: none; color: var(--muted); font-size: 0.875rem; font-weight: 500;
+  transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+.top-nav a:hover { color: var(--text); background: var(--surface-2); }
+.top-nav a.active { color: var(--accent-ink); background: var(--accent-soft); }
+.top-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  font-family: var(--mono); font-size: 0.6875rem; min-width: 16px; height: 16px; line-height: 16px; padding: 0 4px;
+}
+@media (min-width: 768px) {
+  .top-nav { display: inline-flex; }
+  body:not(.cooking):not(.auth) { padding-bottom: 32px; }
+  main { padding-bottom: 48px; }
+  .toast { bottom: 24px; }
+}
 .icon-btn {
   background: transparent; border: 0; color: inherit; cursor: pointer;
   min-width: 44px; min-height: 44px; border-radius: var(--r-ctl);
@@ -122,6 +141,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
   height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
   display: flex; background: var(--nav-bg); border-top: var(--bw) solid var(--bc);
+}
+@media (min-width: 768px) {
+  .bottom-nav { display: none; }
 }
 .bottom-nav-inner {
   width: 100%; max-width: 720px; margin: 0 auto; display: flex; height: 100%;
@@ -273,6 +295,8 @@ b.ing {
   display: flex; align-items: flex-start; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line);
   min-height: 52px; cursor: pointer;
 }
+.shop-item.extra-row { align-items: center; }
+.shop-item.extra-row .extra-label { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; cursor: pointer; }
 .shop-item input { width: 24px; height: 24px; flex: 0 0 24px; margin-top: 0; accent-color: var(--accent-ink); }
 .shop-item.done .what { text-decoration: line-through; color: var(--muted); }
 .shop-item .qty { font-family: var(--mono); font-size: 0.875rem; font-weight: 500; font-variant-numeric: tabular-nums; }

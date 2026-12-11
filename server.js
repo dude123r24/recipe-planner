@@ -149,7 +149,17 @@ function cleanPlan(input) {
   if (keys.length > 1000) throw new HttpError(400, 'Too many checked items');
   const checked = {};
   for (const k of keys) if (k.length <= 200 && checkedIn[k] === true) checked[k] = true;
-  return { items, checked };
+  const extrasIn = input.extras === undefined ? [] : input.extras;
+  if (!Array.isArray(extrasIn) || extrasIn.length > 100) throw new HttpError(400, 'Extra items must be a list of up to 100');
+  const extras = extrasIn.map((ex) => {
+    if (!ex || typeof ex !== 'object') throw new HttpError(400, 'Extra item is invalid');
+    return {
+      id: str(ex.id || crypto.randomUUID(), 60, 'Extra item id', true),
+      name: str(ex.name, 80, 'Extra item name', true),
+      done: !!ex.done,
+    };
+  });
+  return { items, checked, extras };
 }
 
 /* ---------------- crypto helpers ---------------- */
@@ -458,12 +468,12 @@ function outRecipe(recipe, user) {
 }
 
 function planFor(user) {
-  const stored = db.plans[user.id] || { items: [], checked: {} };
+  const stored = db.plans[user.id] || { items: [], checked: {}, extras: [] };
   const items = stored.items.filter((i) => {
     const r = db.recipes.find((x) => x.id === i.recipeId);
     return r && accessOf(user, r);
   });
-  return { items, checked: stored.checked || {} };
+  return { items, checked: stored.checked || {}, extras: Array.isArray(stored.extras) ? stored.extras : [] };
 }
 
 function createSession(userId) {
