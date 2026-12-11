@@ -1,8 +1,10 @@
-# Recipe Planner: zero-dependency Node app, so the image stays tiny.
+# Recipe Planner: Node app with one dependency (pg).
 FROM node:22-alpine
 ENV NODE_ENV=production PORT=8080 DATA_DIR=/data
 WORKDIR /app
-COPY package.json server.js ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY server.js store.js importer.js ./
 COPY public ./public
 COPY seed ./seed
 COPY scripts ./scripts

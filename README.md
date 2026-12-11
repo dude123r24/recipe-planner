@@ -8,7 +8,7 @@ A mobile-first web app for planning the week's meals, with logins and recipe sha
 - **Login**: every account has its own private recipes and plan. The first account is the admin and owns the starter recipes.
 - **Sharing**: share a recipe as **view only** or **can edit**, by email (in-app), by WhatsApp link, or by email link.
 
-Zero dependencies: Node 18+ (or Docker). All data is one file, `data/db.json`.
+Needs Node 18+ (or Docker) and PostgreSQL. The only package is `pg`. Set `DATABASE_URL` to use PostgreSQL. Without `DATABASE_URL`, the app keeps all data in `data/db.json`. Photos and the encryption key stay in `data/`.
 
 ## 1. Run it
 
@@ -23,11 +23,20 @@ If the logs say the data folder is not writable (Linux): `sudo chown -R 1000:100
 
 ### pm2 / plain Node (no Docker)
 
+Create the database one time:
+
+    psql -d postgres -c "create role recipe_planner login" -c "create database recipe_planner owner recipe_planner"
+
+Then start the app. `ecosystem.config.js` sets `DATABASE_URL` to the local Unix socket.
+
     cd recipe-planner
-    pm2 start ecosystem.config.js && pm2 save      # or: node server.js
+    npm ci
+    pm2 start ecosystem.config.js && pm2 save      # or: DATABASE_URL=... node server.js
     cat data/setup-code.txt                         # the one-time setup code
 
 The app listens on `127.0.0.1:8080` only. Cloudflare Tunnel (below) is what exposes it.
+
+On the first start with an empty database, the app imports `data/db.json` if it exists. Then it renames the file to `db.json.migrated-<date>`. Keep that file as a backup.
 
 ## 2. Create your account (do this immediately)
 
@@ -74,11 +83,11 @@ Open a recipe > **Share**.
 | Task | How |
 |---|---|
 | Forgot password | Admin: Settings > People > *Reset password* and send the link. Locked out admin: `node scripts/admin.js reset you@example.com` (Docker: `docker compose exec recipe-planner node scripts/admin.js reset you@example.com`) |
-| List accounts | `node scripts/admin.js users` |
-| Back up | Copy `data/db.json` (or use Settings > Export, which exports your own recipes) |
+| List accounts | `node scripts/admin.js users` (set the same `DATABASE_URL` as the server) |
+| Back up | `pg_dump -h /tmp -U recipe_planner recipe_planner > backup.sql`, and copy the `data/` folder (photos and `secret.key`). Settings > Export exports only your own recipes. |
 | Update | `git pull && docker compose up -d --build` (pm2: `git pull && pm2 restart recipe-planner`) |
 | Logs | `docker compose logs -f recipe-planner` / `pm2 logs recipe-planner` |
-| Run tests | `npm test` |
+| Run tests | `npm test` (JSON file). `npm run test:pg` runs the server tests on the `recipe_planner_test` database. |
 
 ## 6. Security notes
 
@@ -90,7 +99,9 @@ Open a recipe > **Share**.
 
 ## Layout
 
-    server.js          API, auth, sharing, static files (no dependencies)
+    server.js          API, auth, sharing, static files
+    store.js           storage: PostgreSQL (DATABASE_URL) or data/db.json
+    importer.js        recipe import from a link, AI providers, photo search
     public/            the web app (index.html, app.js, lib.js, styles.css, sw.js)
     seed/recipes.json  starter recipes
     scripts/admin.js   recovery CLI (list users, reset link, setup code)

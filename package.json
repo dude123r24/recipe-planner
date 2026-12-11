@@ -4,9 +4,15 @@
   "description": "Mobile-first recipe planner: weekly meal plan, shopping list and step-by-step cooking mode with timers.",
   "private": true,
   "license": "UNLICENSED",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:pg": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgresql://recipe_planner@%2Ftmp/recipe_planner_test} node --test --test-concurrency=1 test/server.test.js test/store.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

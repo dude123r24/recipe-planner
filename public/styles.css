@@ -516,3 +516,59 @@ a.title-link h2 { color: var(--text); }
 .hero-photo { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-card); border: var(--bw) solid var(--line); margin-bottom: 12px; background: var(--surface-2); }
 .card-photo { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-ctl); margin-bottom: 12px; background: var(--surface-2); }
 .edit-photo { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: var(--r-sm); border: var(--bw) solid var(--line); }
+.sample-list { max-height: 320px; overflow-y: auto; border: var(--bw) solid var(--line); border-radius: var(--r-sm); padding: 0 8px; }
+
+/* ---------- allergens ---------- */
+.allergens { margin-top: 32px; padding-top: 8px; border-top: var(--bw) solid var(--line); }
+.allergens h2 { display: flex; align-items: center; gap: 8px; }
+.allergen-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.allergen { padding: 10px 12px; border: var(--bw) solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.allergen b { font-weight: 600; }
+.allergen.maybe b { font-weight: 500; }
+.allergen.mine { border-color: #b3261e; background: color-mix(in srgb, #b3261e 8%, var(--surface)); }
+.allergen .flag { margin-left: 8px; font-size: 0.75rem; font-weight: 600; color: #fff; background: #b3261e; border-radius: 999px; padding: 2px 8px; }
+.allergen-warn { color: #b3261e; font-size: 0.8125rem; font-weight: 500; display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.allergen-warn.big { font-size: 0.9375rem; padding: 10px 12px; border: var(--bw) solid #b3261e; border-radius: var(--r-sm); margin-bottom: 8px; }
+html[data-theme="graphite"] .allergen-warn { color: #ff8a80; }
+html[data-theme="graphite"] .allergen-warn.big, html[data-theme="graphite"] .allergen.mine { border-color: #ff8a80; }
+.wrap-chips { flex-wrap: wrap; overflow: visible; }
+.toggle-row { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.toggle-row input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent-ink); }
+.hidden-note { padding: 4px 0 12px; }
+
+/* ---------- photo picker ---------- */
+.photo-credit { font-size: 0.6875rem; color: var(--muted); margin: -6px 0 12px; }
+.photo-credit a { color: inherit; }
+.photo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.photo-pick { padding: 0; border: var(--bw) solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); cursor: pointer; aspect-ratio: 4 / 3; }
+.photo-pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ---------- recipe page rhythm ---------- */
+.tag-row { margin-top: 12px; }
+.servings-row { margin-top: 20px; align-items: center; }
+.servings-row + .actions, .servings-row + .stack, .servings-row + button { margin-top: 24px; }
+.actions { margin-bottom: 8px; }
+.actions > .row.wrap { margin-top: 16px; gap: 8px; }
+.public-wrap .servings-row + * { margin-top: 24px; }
+
+/* ---------- settings sheet: one section per topic ---------- */
+.settings { display: flex; flex-direction: column; }
+.set-title { font-size: 1.25rem; font-weight: 600; margin: 4px 0 4px; }
+.set-sec { padding: 24px 0; border-top: var(--bw) solid var(--line); }
+.set-title + .set-sec { border-top: 0; padding-top: 16px; }
+.set-sec > h2 { margin: 0 0 4px; font-size: 1.0625rem; }
+.set-hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.set-sec > h2 + .set-body { margin-top: 12px; }
+.set-sec > .set-hint + .set-body { margin-top: 16px; }
+.set-body { display: flex; flex-direction: column; gap: 16px; }
+.set-body > .stack:empty { display: none; }
+.set-body h3 { margin: 8px 0 0; font-size: 0.9375rem; font-weight: 600; }
+.set-body .field { margin: 0; }
+.row.two > * { flex: 1; justify-content: center; }
+.set-foot { display: flex; flex-direction: column; gap: 12px; padding-top: 24px; border-top: var(--bw) solid var(--line); }
+.set-foot .set-hint { margin-bottom: 4px; }
+
+/* ---------- Jain swaps ---------- */
+.jain-note { margin-top: 12px; padding: 12px; border: var(--bw) solid var(--line); border-radius: var(--r-sm); background: var(--surface); font-size: 0.875rem; line-height: 1.45; }
+.jain-note.warn { border-color: #b3261e; }
+.ing-list li.swapped .prep { color: var(--accent-ink); }

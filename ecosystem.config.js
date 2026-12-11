@@ -10,6 +10,8 @@ module.exports = {
       TRUST_PROXY: '1',
       PUBLIC_URL: 'https://recipe.as-ir.fun',
       DATA_DIR: __dirname + '/data',
+      // Local PostgreSQL over the Unix socket in /tmp (no password; not reachable from the network).
+      DATABASE_URL: 'postgresql://recipe_planner@%2Ftmp/recipe_planner',
       // SETUP_CODE: 'choose-your-own-code',
     },
   }],

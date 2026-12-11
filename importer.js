@@ -495,4 +495,32 @@ async function generateRecipe(aiCfg, dishName, servings) {
   return { recipe, via: 'ai' };
 }
 
-module.exports = { importRecipe, generateRecipe, callAi, PROVIDERS, ImportError, isPublicIp, checkUrl, extractStructured, normalize, pageText };
+/* ---------------- 5. photo search (Wikimedia Commons, free licences) ---------------- */
+async function searchPhotos(q) {
+  const u = new URL('https://commons.wikimedia.org/w/api.php');
+  Object.entries({
+    action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrlimit: '18',
+    gsrsearch: q + ' filetype:bitmap', prop: 'imageinfo', iiprop: 'url|mime|extmetadata', iiurlwidth: '1000',
+    iiextmetadatafilter: 'Artist|LicenseShortName',
+  }).forEach(([k, v]) => u.searchParams.set(k, v));
+  const res = await safeRequest(u.toString(), { headers: { 'User-Agent': 'RecipePlanner/1.0 (self-hosted recipe app)', Accept: 'application/json' }, timeoutMs: 12000 });
+  if (res.status === 429) throw new ImportError(503, 'Photo search is busy. Try again in a minute.');
+  let j;
+  try { j = JSON.parse(res.text); } catch (e) { throw new ImportError(502, 'Photo search is not available right now (' + res.status + ')'); }
+  const pages = Object.values((j.query && j.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  return pages.map((p) => {
+    const i = (p.imageinfo || [])[0] || {};
+    const meta = i.extmetadata || {};
+    if (!/^image\/(jpeg|png|webp)$/.test(i.mime || '') || !i.thumburl) return null;
+    const artist = clean((meta.Artist || {}).value || '').split(/[.;(]/)[0].trim().slice(0, 80) || 'Unknown';
+    const licence = clean((meta.LicenseShortName || {}).value || '').slice(0, 60);
+    return {
+      url: i.thumburl.split('?')[0],
+      credit: ('Photo: ' + artist + (licence ? ', ' + licence : '') + ', Wikimedia Commons').slice(0, 300),
+      creditUrl: i.descriptionurl || '',
+      title: clean(p.title).replace(/^File:/, '').replace(/\.[a-z]+$/i, ''),
+    };
+  }).filter(Boolean).slice(0, 12);
+}
+
+module.exports = { importRecipe, generateRecipe, searchPhotos, callAi, PROVIDERS, ImportError, isPublicIp, checkUrl, extractStructured, normalize, pageText };

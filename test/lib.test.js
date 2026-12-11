@@ -183,3 +183,35 @@ test('importer blocks private and special addresses', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']) assert.equal(I.isPublicIp(ip), false, ip);
   for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111']) assert.equal(I.isPublicIp(ip), true, ip);
 });
+
+test('allergensFor finds the common allergens and avoids look-alikes', () => {
+  const ids = (names) => R.allergensFor({ ingredients: names.map((name) => ({ name })) }).map((a) => a.id + (a.maybe ? '?' : ''));
+  assert.deepEqual(ids(['paneer', 'cashew nuts', 'dried spaghetti']), ['gluten', 'milk', 'nuts']);
+  assert.deepEqual(ids(['coconut milk', 'peanut butter', 'butter beans', 'nutmeg', 'cornflour', 'oyster mushrooms', 'rice noodles']), ['peanuts']);
+  assert.deepEqual(ids(['eggs', 'egg-free mayonnaise']), ['eggs', 'soya?']);
+  assert.deepEqual(ids(['vegetable stock']), ['celery?']);
+  assert.deepEqual(ids(['light soy sauce', 'sesame oil', 'dry white wine']), ['gluten', 'soya', 'sesame', 'sulphites']);
+  assert.deepEqual(ids(['fish sauce', 'prawns', 'mussels']), ['crustaceans', 'fish', 'molluscs']);
+});
+
+test('jainVersion swaps onion, garlic, roots and mushrooms, and refuses meat or egg', () => {
+  const r = { ingredients: [
+    { id: 'i1', name: 'onions', amount: 2, unit: '' }, { id: 'i2', name: 'garlic cloves', amount: 3, unit: '' },
+    { id: 'i3', name: 'fresh ginger', amount: 1, unit: 'tbsp' }, { id: 'i4', name: 'potato', amount: 1, unit: '' },
+    { id: 'i5', name: 'spring onions', amount: 4, unit: '' }, { id: 'i6', name: 'paneer', amount: 200, unit: 'g' },
+    { id: 'i7', name: 'chestnut mushrooms', amount: 200, unit: 'g' }, { id: 'i8', name: 'vegetable stock', amount: 500, unit: 'ml' }] };
+  const j = R.jainVersion(r);
+  assert.equal(j.ok, true);
+  const by = Object.fromEntries(j.recipe.ingredients.map((i) => [i.id, i]));
+  assert.equal(by.i1.name, 'cabbage'); assert.equal(by.i1.amount, 160); assert.equal(by.i1.unit, 'g');
+  assert.equal(by.i2.unit, 'pinch');
+  assert.equal(by.i3.amount, 0.5); assert.equal(by.i3.unit, 'tsp');
+  assert.match(by.i4.name, /raw banana/);
+  assert.equal(by.i5.name, 'coriander stems');
+  assert.equal(by.i6.name, 'paneer');
+  assert.equal(by.i7.name, 'courgette'); assert.equal(by.i7.amount, 200);
+  assert.equal(by.i8.name, 'vegetable stock');
+  assert.equal(j.swaps.length, 6);
+  assert.equal(r.ingredients[0].name, 'onions'); // original untouched
+  assert.equal(R.jainVersion({ ingredients: [{ name: 'eggs', amount: 2, unit: '' }] }).ok, false);
+});

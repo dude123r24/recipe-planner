@@ -1,9 +1,10 @@
 'use strict';
 /*
- * Recipe Planner server. Zero dependencies (Node 18+).
+ * Recipe Planner server. Node 18+; the only dependency is `pg`.
  *  - Serves the static web app from ./public
  *  - JSON API with accounts, sessions, per-user recipes, sharing (view / edit) and invite links
- *  - Data lives in one JSON file (DATA_DIR/db.json), written atomically
+ *  - Data lives in PostgreSQL when DATABASE_URL is set (see store.js), else in DATA_DIR/db.json.
+ *    A db.json found next to an empty database is imported once, then renamed.
  */
 const http = require('http');
 const fs = require('fs');
@@ -12,6 +13,8 @@ const crypto = require('crypto');
 const { promisify } = require('util');
 const { URL } = require('url');
 const importer = require('./importer.js');
+const { openStore } = require('./store.js');
+const R = require('./public/lib.js');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -22,6 +25,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_FILE = path.join(__dirname, 'seed', 'recipes.json');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const DATABASE_URL = process.env.DATABASE_URL || '';
 const SETUP_FILE = path.join(DATA_DIR, 'setup-code.txt');
 // Set TRUST_PROXY=1 only when the app sits behind a proxy you control (Cloudflare Tunnel, Caddy...).
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
@@ -114,7 +118,20 @@ function cleanRecipe(input, id) {
     };
   });
 
-  return { id, title, description, servings, tags, ingredients, steps, notes, image: cleanUrl(input.image, 'Image link'), source: cleanUrl(input.source, 'Source link') };
+  const image = cleanImage(input.image);
+  return {
+    id, title, description, servings, tags, ingredients, steps, notes, image,
+    imageCredit: image ? str(input.imageCredit, 300, 'Photo credit') : '',
+    imageCreditUrl: image ? cleanUrl(input.imageCreditUrl, 'Photo credit link') : '',
+    source: cleanUrl(input.source, 'Source link'),
+  };
+}
+
+/* A photo is either one uploaded to this server (/photos/<id>.jpg) or an https link. */
+const LOCAL_PHOTO = /^\/photos\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+function cleanImage(v) {
+  if (typeof v === 'string' && LOCAL_PHOTO.test(v)) return v;
+  return cleanUrl(v, 'Image link');
 }
 
 /* An optional https link (dish photo, page the recipe came from). Plain http is upgraded, since the app runs on https. */
@@ -213,11 +230,13 @@ const loginFails = makeLimiter(10, 15 * 60 * 1000);
 const registerHits = makeLimiter(Number(process.env.REGISTER_LIMIT) || 10, 60 * 60 * 1000);
 const tokenLookups = makeLimiter(60, 10 * 60 * 1000);
 const importHits = makeLimiter(40, 60 * 60 * 1000);
+const photoHits = makeLimiter(120, 60 * 60 * 1000);
 
 /* ---------------- database ---------------- */
 let db = null;
-let lastMtime = 0;
+let store = null;
 let pending = 0;
+let dirty = false;
 let chain = Promise.resolve();
 let setupCode = null;
 
@@ -249,7 +268,7 @@ function normaliseDb(d) {
   return d;
 }
 
-function loadDb() {
+async function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   try {
     const probe = path.join(DATA_DIR, '.write-test');
@@ -259,40 +278,45 @@ function loadDb() {
     throw new Error('Cannot write to DATA_DIR (' + DATA_DIR + '): ' + e.message +
       '. If this is a Docker bind mount on Linux, run: sudo chown -R 1000:1000 ./data');
   }
-  if (fs.existsSync(DB_FILE)) {
-    db = normaliseDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
+  if (store) await store.close();
+  store = openStore({ dataDir: DATA_DIR, databaseUrl: DATABASE_URL });
+  let loaded = await store.load();
+  if (!loaded && store.kind === 'postgres' && fs.existsSync(DB_FILE)) {
+    // First start on PostgreSQL: bring the old file across, and keep it as a backup.
+    loaded = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    normaliseDb(loaded);
+    await store.save(loaded);
+    const kept = DB_FILE + '.migrated-' + new Date().toISOString().slice(0, 10);
+    fs.renameSync(DB_FILE, kept);
+    console.log('Imported ' + loaded.users.length + ' accounts and ' + loaded.recipes.length + ' recipes from db.json into PostgreSQL. The old file is now ' + kept);
+  }
+  if (loaded) {
+    db = normaliseDb(loaded);
   } else {
     db = emptyDb();
-    fs.writeFileSync(DB_FILE, JSON.stringify(db), { mode: 0o600 });
+    await store.save(db);
   }
-  lastMtime = fs.statSync(DB_FILE).mtimeMs;
-  sweepExpired();
+  if (sweepExpired()) await store.save(db);
+  // The admin CLI (or another server process) changed the data: reload it.
+  await store.watch(() => { dirty = true; });
 }
 
 function persist() {
   pending++;
   chain = chain
-    .then(async () => {
-      const tmp = DB_FILE + '.' + process.pid + '.tmp';
-      await fs.promises.writeFile(tmp, JSON.stringify(db), { mode: 0o600 });
-      await fs.promises.rename(tmp, DB_FILE);
-      lastMtime = (await fs.promises.stat(DB_FILE)).mtimeMs;
-    })
+    .then(() => store.save(db))
     .catch((e) => console.error('Failed to save data:', e))
     .then(() => { pending--; });
   return chain;
 }
 
-// The admin CLI edits db.json directly; pick that up without a restart.
-function reloadIfChanged() {
-  if (pending > 0) return;
+async function reloadIfChanged() {
+  if (!dirty || pending > 0) return;
+  dirty = false;
   try {
-    const m = fs.statSync(DB_FILE).mtimeMs;
-    if (m !== lastMtime) {
-      db = normaliseDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
-      lastMtime = m;
-    }
-  } catch (e) { /* keep serving from memory */ }
+    const fresh = await store.load();
+    if (fresh) db = normaliseDb(fresh);
+  } catch (e) { console.error('Reload failed, serving from memory:', e.message); }
 }
 
 function sweepExpired() {
@@ -437,7 +461,8 @@ function csrfCheck(req) {
 /* ---------------- domain helpers ---------------- */
 const userById = (id) => db.users.find((u) => u.id === id);
 const userByEmail = (e) => db.users.find((u) => u.email === e);
-const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
+const prefsOf = (u) => ({ allergens: (u.prefs && u.prefs.allergens) || [], hideAllergens: !!(u.prefs && u.prefs.hideAllergens), jain: !!(u.prefs && u.prefs.jain) });
+const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, prefs: prefsOf(u) });
 
 function accessOf(user, recipe) {
   if (recipe.ownerId === user.id) return 'owner';
@@ -460,10 +485,10 @@ function outRecipe(recipe, user) {
   const o = {
     id: recipe.id, title: recipe.title, description: recipe.description, servings: recipe.servings,
     tags: recipe.tags, ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes,
-    image: recipe.image || '', source: recipe.source || '',
+    image: recipe.image || '', imageCredit: recipe.imageCredit || '', imageCreditUrl: recipe.imageCreditUrl || '', source: recipe.source || '',
     access: accessOf(user, recipe), ownerName: owner ? owner.name : 'Unknown',
   };
-  if (o.access === 'owner') { o.sharedCount = recipe.shares.length; o.publicToken = recipe.publicToken || null; }
+  if (o.access === 'owner') { o.sharedCount = recipe.shares.length; o.publicToken = recipe.publicToken || null; o.sample = !!recipe.sample; }
   return o;
 }
 
@@ -800,7 +825,7 @@ route('GET', '/api/public/:token', false, ({ req, user, params }) => {
   const owner = userById(recipe.ownerId);
   return {
     title: recipe.title, description: recipe.description, servings: recipe.servings, tags: recipe.tags,
-    ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes, image: recipe.image || '', source: recipe.source || '',
+    ingredients: recipe.ingredients, steps: recipe.steps, notes: recipe.notes, image: recipe.image || '', imageCredit: recipe.imageCredit || '', imageCreditUrl: recipe.imageCreditUrl || '', source: recipe.source || '',
     ownerName: owner ? owner.name : 'Someone',
     mine: !!(user && recipe.ownerId === user.id),
   };
@@ -912,6 +937,48 @@ route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(asyn
   return importer.generateRecipe(aiConfigOf(user), name, body && body.servings);
 }));
 
+/* --- personal preferences (allergens) --- */
+route('PUT', '/api/account/prefs', true, async ({ user, body }) => {
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Missing details');
+  const known = new Set(R.ALLERGENS.map((a) => a.id));
+  const allergens = Array.isArray(body.allergens) ? Array.from(new Set(body.allergens.map(String).filter((a) => known.has(a)))) : prefsOf(user).allergens;
+  const old = prefsOf(user);
+  user.prefs = {
+    allergens,
+    hideAllergens: body.hideAllergens === undefined ? old.hideAllergens : !!body.hideAllergens,
+    jain: body.jain === undefined ? old.jain : !!body.jain,
+  };
+  await persist();
+  return { user: publicUser(user) };
+});
+
+/* --- photos: upload your own, or find one on Wikimedia Commons --- */
+const PHOTO_DIR = path.join(DATA_DIR, 'photos');
+const PHOTO_TYPES = [['jpg', [0xff, 0xd8, 0xff]], ['png', [0x89, 0x50, 0x4e, 0x47]], ['webp', [0x52, 0x49, 0x46, 0x46]]];
+
+route('POST', '/api/photos', true, async ({ user, body }) => {
+  if (photoHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many uploads. Try again later.');
+  photoHits.add('u:' + user.id);
+  const data = body && typeof body.data === 'string' ? body.data.replace(/^data:image\/[a-z]+;base64,/, '') : '';
+  if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Send the photo as base64 data');
+  const buf = Buffer.from(data, 'base64');
+  if (buf.length < 100 || buf.length > 900 * 1024) throw new HttpError(400, 'The photo must be under 900 KB');
+  const type = PHOTO_TYPES.find(([, magic]) => magic.every((b, i) => buf[i] === b));
+  if (!type) throw new HttpError(400, 'Only JPEG, PNG or WebP photos are accepted');
+  fs.mkdirSync(PHOTO_DIR, { recursive: true });
+  const name = crypto.randomUUID() + '.' + type[0];
+  fs.writeFileSync(path.join(PHOTO_DIR, name), buf);
+  return reply(201, { url: '/photos/' + name });
+});
+
+route('GET', '/api/photos/search', true, async ({ req, user }) => runImport(async () => {
+  const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().slice(0, 100);
+  if (q.length < 2) throw new HttpError(400, 'Enter what to search for');
+  if (photoHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many searches. Try again later.');
+  photoHits.add('u:' + user.id);
+  return { results: await importer.searchPhotos(q) };
+}));
+
 /* --- plan --- */
 route('GET', '/api/plan', true, ({ user }) => planFor(user));
 
@@ -945,15 +1012,46 @@ route('POST', '/api/import', true, async ({ user, body }) => {
   return { ok: true, count: db.recipes.filter((r) => r.ownerId === user.id).length };
 });
 
-route('POST', '/api/restore-starters', true, async ({ user }) => {
+/* --- sample recipes: the built-in starters plus any recipe an admin marks as a sample --- */
+function sampleSources() {
+  return db.recipes.filter((r) => r.sample && userById(r.ownerId) && userById(r.ownerId).role === 'admin');
+}
+
+async function addSamples(user) {
   let added = 0;
   for (const s of readSeed()) {
     if (db.recipes.some((r) => r.ownerId === user.id && r.seedId === s.id)) continue;
     db.recipes.push(Object.assign(s, { id: newId(), ownerId: user.id, seedId: s.id, shares: [], updatedAt: new Date().toISOString() }));
     added++;
   }
+  for (const src of sampleSources()) {
+    if (src.ownerId === user.id) continue;
+    if (db.recipes.some((r) => r.ownerId === user.id && r.sampleOf === src.id)) continue;
+    const copy = Object.assign(cleanRecipe(src, newId()), { ownerId: user.id, seedId: null, sampleOf: src.id, shares: [], updatedAt: new Date().toISOString() });
+    db.recipes.push(copy);
+    added++;
+  }
   await persist();
   return { ok: true, added };
+}
+
+route('GET', '/api/samples', true, () => ({ count: readSeed().length + sampleSources().length }));
+route('POST', '/api/samples/copy', true, ({ user }) => addSamples(user));
+route('POST', '/api/restore-starters', true, ({ user }) => addSamples(user)); // older clients
+
+/* Admins choose which of their own recipes everyone can add as samples. */
+route('PUT', '/api/admin/samples', 'admin', async ({ user, body }) => {
+  const ids = body && Array.isArray(body.ids) ? body.ids.map(String) : null;
+  if (!ids) throw new HttpError(400, 'Missing list of recipes');
+  const wanted = new Set(ids);
+  let count = 0;
+  db.recipes.forEach((r) => {
+    if (r.ownerId !== user.id) return;
+    r.sample = wanted.has(r.id);
+    if (r.sample) count++;
+  });
+  await persist();
+  return { ok: true, count };
 });
 
 /* --- admin & password reset --- */
@@ -1015,7 +1113,7 @@ route('POST', '/api/reset/:token', false, async ({ req, params, body }) => {
 
 /* ---------------- API dispatcher ---------------- */
 async function handleApi(req, res, pathname) {
-  reloadIfChanged();
+  await reloadIfChanged();
   const method = req.method;
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) throw new HttpError(405, 'Method not allowed');
   if (method !== 'GET') csrfCheck(req);
@@ -1065,12 +1163,27 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
+/* Uploaded photos. Names are random, so a link works only for people who were given it. */
+function servePhoto(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+  if (!LOCAL_PHOTO.test(pathname)) throw new HttpError(404, 'Not found');
+  const file = path.join(PHOTO_DIR, path.basename(pathname));
+  let stat;
+  try { stat = fs.statSync(file); } catch (e) { throw new HttpError(404, 'Not found'); }
+  const ext = path.extname(file).slice(1);
+  const type = ext === 'jpg' ? 'image/jpeg' : 'image/' + ext;
+  res.writeHead(200, headersFor(req, { 'Content-Type': type, 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=31536000, immutable' }));
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).pipe(res);
+}
+
 /* ---------------- server ---------------- */
 async function handler(req, res) {
   try {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     if (pathname === '/healthz') return sendJson(req, res, 200, { ok: true });
     if (pathname.startsWith('/api/')) return await handleApi(req, res, pathname);
+    if (pathname.startsWith('/photos/')) return servePhoto(req, res, pathname);
     return serveStatic(req, res, pathname);
   } catch (err) {
     if (err instanceof HttpError) return sendJson(req, res, err.status, { error: err.message });
@@ -1080,10 +1193,10 @@ async function handler(req, res) {
 }
 
 function createServer() {
-  loadDb();
+  if (!db) throw new Error('Await `ready` before createServer()');
   prepareSetupCode();
   const timer = setInterval(() => {
-    loginFails.sweep(); registerHits.sweep(); tokenLookups.sweep(); importHits.sweep();
+    loginFails.sweep(); registerHits.sweep(); tokenLookups.sweep(); importHits.sweep(); photoHits.sweep();
     if (sweepExpired()) persist();
   }, 10 * 60 * 1000);
   timer.unref();
@@ -1094,18 +1207,23 @@ function createServer() {
 }
 
 // Computed once, before serving: a hash to compare against when the email is unknown.
-const ready = hashPassword(crypto.randomBytes(12).toString('hex')).then((h) => { DUMMY_HASH = h; });
+// Loads the data too, so await it before createServer().
+const ready = Promise.all([
+  hashPassword(crypto.randomBytes(12).toString('hex')).then((h) => { DUMMY_HASH = h; }),
+  loadDb(),
+]);
+const closeStore = () => (store ? store.close() : Promise.resolve());
 
 if (require.main === module) {
   ready.then(() => {
     const server = createServer();
     server.listen(PORT, HOST, () => {
-      console.log('Recipe Planner running on http://' + HOST + ':' + PORT + '  (data: ' + DATA_DIR + ')' + (TRUST_PROXY ? '  [behind proxy]' : ''));
+      console.log('Recipe Planner running on http://' + HOST + ':' + PORT + '  (data: ' + (DATABASE_URL ? 'PostgreSQL' : DATA_DIR) + ')' + (TRUST_PROXY ? '  [behind proxy]' : ''));
     });
-    const stop = () => server.close(() => process.exit(0));
+    const stop = () => server.close(() => chain.then(closeStore).finally(() => process.exit(0)));
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
   }).catch((e) => { console.error(e.message || e); process.exit(1); });
 }
 
-module.exports = { createServer, ready, cleanRecipe, cleanPlan };
+module.exports = { createServer, ready, closeStore, cleanRecipe, cleanPlan };

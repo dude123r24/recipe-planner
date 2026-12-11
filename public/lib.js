@@ -363,6 +363,110 @@
     return 4;
   }
 
+  /* ---------- allergens (the 14 that UK and EU food law names) ----------
+   * Worked out from ingredient names, so it is a guide only. "maybe" means the item often contains it
+   * (for example stock cubes and celery), so the label needs checking. */
+  const ALLERGENS = [
+    { id: 'gluten', label: 'Gluten (wheat, barley, rye, oats)' },
+    { id: 'crustaceans', label: 'Crustaceans' },
+    { id: 'eggs', label: 'Eggs' },
+    { id: 'fish', label: 'Fish' },
+    { id: 'peanuts', label: 'Peanuts' },
+    { id: 'soya', label: 'Soya' },
+    { id: 'milk', label: 'Milk' },
+    { id: 'nuts', label: 'Tree nuts' },
+    { id: 'celery', label: 'Celery' },
+    { id: 'mustard', label: 'Mustard' },
+    { id: 'sesame', label: 'Sesame' },
+    { id: 'sulphites', label: 'Sulphites' },
+    { id: 'lupin', label: 'Lupin' },
+    { id: 'molluscs', label: 'Molluscs' },
+  ];
+  // [allergen, pattern, unless-pattern, maybe]
+  const ALLERGEN_RULES = [
+    ['gluten', /\b(wheat|flour|pasta|spaghetti|linguine|tagliatelle|fusilli|penne|rigatoni|macaroni|lasagne|orzo|noodles?|breads?|baguettes?|breadcrumbs?|buns?|panko|naan|roti|chapati|pitta|pita|tortillas? wraps?|flour tortillas?|couscous|bulgur|barley|rye|spelt|semolina|seitan|beer|soy sauce|hoisin|oats?|porridge|croutons?|pastry|biscuits?|cake)\b/, /\b(corn ?flour|rice flour|gram flour|chickpea flour|buckwheat|gluten[- ]free|tamari|corn tortillas?|tortilla chips)\b|^(flat |thin )?(rice noodles?|rice vermicelli|glass noodles)$/, false],
+    ['gluten', /\b(stir-fry sauce|curry paste|stock cube)\b/, null, true],
+    ['crustaceans', /\b(prawns?|shrimps?|crabs?|lobsters?|crayfish|langoustines?|scampi)\b/, null, false],
+    ['eggs', /\b(eggs?|egg yolks?|mayonnaise|mayo|meringue|aioli|brioche)\b/, /\begg[- ]free\b|\bvegan mayo/, false],
+    ['eggs', /\b(fresh pasta|egg noodles?)\b/, /\begg[- ]free\b/, false],
+    ['fish', /\b(fish|anchov(y|ies)|salmon|tuna|cod|haddock|sardines?|mackerel|trout|sea bass|worcestershire|fish sauce|bonito|dashi)\b/, /\bvegan\b|\bvegetarian\b/, false],
+    ['peanuts', /\b(peanuts?|groundnuts?|peanut butter|satay)\b/, null, false],
+    ['soya', /\b(soy|soya|tofu|edamame|miso|tempeh|hoisin|tamari)\b/, null, false],
+    ['soya', /\b(stir-fry sauce|egg-free mayonnaise|vegan mayo|maggi)\b/, null, true],
+    ['milk', /\b(milk|butter|cream|cheese|paneer|ghee|yogh?urt|mascarpone|feta|ricotta|mozzarella|parmesan|pecorino|halloumi|cr[eè]me fra[iî]che|buttermilk|whey|custard|kefir|labneh|burrata|gruyere|cheddar)\b/, /\b(coconut (milk|cream)|oat milk|almond milk|soy(a)? milk|plant (milk|yogh?urt)|peanut butter|butter beans?|nut butter|cocoa butter|cream of tartar|vegan (cheese|butter))\b/, false],
+    ['nuts', /\b(almonds?|cashews?|walnuts?|pecans?|pistachios?|hazelnuts?|brazil nuts?|macadamias?|pine nuts?|praline|marzipan|frangipane)\b/, /\bnutmeg\b/, false],
+    ['celery', /\b(celery|celeriac)\b/, null, false],
+    ['celery', /\b(stock|bouillon|stock cubes?)\b/, null, true],
+    ['mustard', /\b(mustard)\b/, null, false],
+    ['mustard', /\b(curry powder|ras el hanout|pickled mustard greens)\b/, null, true],
+    ['sesame', /\b(sesame|tahini|gomasio|hummus)\b/, null, false],
+    ['sulphites', /\b(wine|sherry|shaoxing|vermouth|port|dried apricots?|sulphites?|wine vinegar|balsamic)\b/, null, false],
+    ['sulphites', /\b(dried fruit|raisins|sultanas|preserved lemons?|pickled)\b/, null, true],
+    ['lupin', /\b(lupin)\b/, null, false],
+    ['molluscs', /\b(mussels?|oysters?|squid|calamari|clams?|scallops?|octopus|cockles?|oyster sauce)\b/, /\bmushrooms?\b|\bvegetarian\b|\bvegan\b/, false],
+  ];
+
+  /** Allergens in a recipe: [{ id, label, maybe, items: [ingredient names] }] in the standard order. */
+  function allergensFor(recipe) {
+    const found = {};
+    (recipe.ingredients || []).forEach((ing) => {
+      const name = String(ing.name || '').toLowerCase();
+      const text = name + ' ' + String(ing.prep || '').toLowerCase();
+      ALLERGEN_RULES.forEach(([id, re, unless, maybe]) => {
+        if (!re.test(name)) return;
+        if (unless && (unless.test(name) || unless.test(text))) return;
+        const f = found[id] || (found[id] = { maybe: true, items: [] });
+        if (!maybe) f.maybe = false;
+        if (!f.items.includes(ing.name)) f.items.push(ing.name);
+      });
+    });
+    return ALLERGENS.filter((a) => found[a.id]).map((a) => ({ id: a.id, label: a.label, maybe: found[a.id].maybe, items: found[a.id].items }));
+  }
+
+  /* ---------- Jain diet: no root vegetables, onion, garlic, mushrooms, honey or alcohol ----------
+   * Each rule: [pattern on the ingredient name, replacement name, prep note, amount factor, new unit or null]. */
+  const JAIN_SWAPS = [
+    [/\bspring onions?\b/, 'coriander stems', 'chopped (Jain swap for spring onion)', 1, null],
+    [/\b(banana shallots?|shallots?|red onions?|white onions?|onions?|leeks?)\b/, 'cabbage', 'finely chopped (Jain swap for onion), plus a pinch of hing', 80, 'g'],
+    [/\bginger garlic paste\b/, 'dry ginger powder (sonth)', 'plus a pinch of hing (Jain swap for ginger garlic paste)', 1, 'tsp'],
+    [/\bgarlic\b/, 'hing (asafoetida)', 'a pinch, fried in the oil (Jain swap for garlic)', 1, 'pinch'],
+    [/\b(fresh ginger|ginger)\b/, 'dry ginger powder (sonth)', '(Jain swap for fresh ginger)', 0.5, 'tsp'],
+    [/\b(sweet potato(es)?)\b/, 'pumpkin', 'same size pieces (Jain swap for sweet potato)', 1, null],
+    [/\b(potato(es)?)\b/, 'raw banana (plantain)', 'peeled, same size pieces (Jain swap for potato)', 1, null],
+    [/\bcarrots?\b/, 'red pepper', 'same size pieces (Jain swap for carrot)', 1, null],
+    [/\b(beetroots?|radish(es)?|daikon|turnips?|parsnips?|celeriac|yams?)\b/, 'cucumber', 'same size pieces (Jain swap for root vegetable)', 1, null],
+    [/\bfresh turmeric\b/, 'ground turmeric', '(Jain swap for fresh turmeric)', 1, null],
+    [/\b(mushrooms?|shiitake)\b/, 'courgette', 'diced (Jain swap for mushrooms)', 1, null],
+    [/\bhoney\b/, 'jaggery or sugar', '(Jain swap for honey)', 1, null],
+    [/\b(wine|sherry|shaoxing|vermouth|beer)\b/, 'vegetable stock with a squeeze of lemon', '(Jain swap for alcohol)', 1, null],
+  ];
+  const NOT_JAIN = /\b(chicken|beef|lamb|pork|bacon|ham|mince|turkey|duck|fish|anchov|prawns?|shrimps?|crab|squid|mussels?|eggs?)\b/;
+
+  /**
+   * The Jain version of a recipe. Returns { recipe, swaps: [{ from, to }], ok } where ok is false
+   * when the recipe has meat, fish or egg (no simple swap makes it Jain).
+   */
+  function jainVersion(recipe) {
+    const swaps = [];
+    let ok = true;
+    const ingredients = (recipe.ingredients || []).map((ing) => {
+      const name = String(ing.name || '').toLowerCase();
+      if (NOT_JAIN.test(name) && !/\begg[- ]free\b/.test(name)) ok = false;
+      if (/\b(stock|bouillon)\b/.test(name) && !/\bwine\b/.test(name)) return ing; // the note on stock is shown below
+      const rule = JAIN_SWAPS.find(([re]) => re.test(name));
+      if (!rule) return ing;
+      const [, to, note, factor, unit] = rule;
+      swaps.push({ from: ing.name, to });
+      let amount = ing.amount;
+      let u = ing.unit;
+      if (unit === 'pinch') { u = 'pinch'; amount = 1; }
+      else if (unit === 'tsp') { u = 'tsp'; amount = ing.unit === 'tbsp' ? (ing.amount || 1) * 0.5 : ing.unit === 'tsp' ? Math.max(0.25, (ing.amount || 1) * 0.25) : 0.5; }
+      else if (unit === 'g' && !ing.unit) { u = 'g'; amount = Math.round((ing.amount || 1) * factor); }
+      return Object.assign({}, ing, { name: to, amount, unit: u, prep: note, jainFrom: ing.name });
+    });
+    return { recipe: Object.assign({}, recipe, { ingredients }), swaps, ok };
+  }
+
   return {
     UNITS, DAYS, AISLES,
     fmtNum, fmtAmount, fmtSpoons, fmtDuration, fmtClock, fmtBase,
@@ -370,5 +474,6 @@
     aisleFor, toBase, buildShoppingList, groupByAisle,
     shoppingToText, recipeToText,
     parseIngredientLine, detectTimerSeconds, parseServings,
+    ALLERGENS, allergensFor, jainVersion,
   };
 });

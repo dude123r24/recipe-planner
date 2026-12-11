@@ -7,10 +7,22 @@ services:
       TRUST_PROXY: "1"                      # we sit behind Cloudflare Tunnel
       PUBLIC_URL: "${PUBLIC_URL:-https://recipe.as-ir.fun}"
       SETUP_CODE: "${SETUP_CODE:-}"
+      DATABASE_URL: "postgresql://recipe_planner:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db/recipe_planner"
+    depends_on: [db]
     ports:
       - "127.0.0.1:${HOST_PORT:-8080}:8080"  # only this machine can reach it directly
     volumes:
-      - ./data:/data                         # db.json lives here: back this folder up
+      - ./data:/data                         # photos and secret.key live here: back this folder up
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: recipe_planner
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_DB: recipe_planner
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data     # not published on any port
 
   # Optional: run the Cloudflare tunnel connector here too.  docker compose --profile tunnel up -d
   cloudflared:
