@@ -467,7 +467,13 @@ function csrfCheck(req) {
 /* ---------------- domain helpers ---------------- */
 const userById = (id) => db.users.find((u) => u.id === id);
 const userByEmail = (e) => db.users.find((u) => u.email === e);
-const prefsOf = (u) => ({ allergens: (u.prefs && u.prefs.allergens) || [], hideAllergens: !!(u.prefs && u.prefs.hideAllergens), jain: !!(u.prefs && u.prefs.jain) });
+const prefsOf = (u) => ({
+  allergens: (u.prefs && Array.isArray(u.prefs.allergens)) ? u.prefs.allergens : [],
+  customAllergens: (u.prefs && Array.isArray(u.prefs.customAllergens)) ? u.prefs.customAllergens : [],
+  diets: (u.prefs && Array.isArray(u.prefs.diets)) ? u.prefs.diets : [],
+  hideAllergens: !!(u.prefs && u.prefs.hideAllergens),
+  jain: !!(u.prefs && u.prefs.jain),
+});
 const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, prefs: prefsOf(u) });
 
 function accessOf(user, recipe) {
@@ -940,7 +946,7 @@ route('POST', '/api/import/url', true, async ({ user, body }) => runImport(async
 route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(async () => {
   const name = str(body && body.name, 120, 'Dish name', true);
   importLimit(user);
-  return importer.generateRecipe(aiConfigOf(user), name, body && body.servings);
+  return importer.generateRecipe(aiConfigOf(user), name, body && body.servings, prefsOf(user));
 }));
 
 route('POST', '/api/import/text', true, async ({ user, body }) => runImport(async () => {
@@ -950,14 +956,21 @@ route('POST', '/api/import/text', true, async ({ user, body }) => runImport(asyn
   return importer.importFromText(text, aiConfigOf(user), source);
 }));
 
-/* --- personal preferences (allergens) --- */
+/* --- personal preferences (allergens and diet) --- */
 route('PUT', '/api/account/prefs', true, async ({ user, body }) => {
   if (!body || typeof body !== 'object') throw new HttpError(400, 'Missing details');
   const known = new Set(R.ALLERGENS.map((a) => a.id));
-  const allergens = Array.isArray(body.allergens) ? Array.from(new Set(body.allergens.map(String).filter((a) => known.has(a)))) : prefsOf(user).allergens;
+  const knownDiets = new Set(R.DIETS.map((d) => d.id));
   const old = prefsOf(user);
+  const allergens = Array.isArray(body.allergens) ? Array.from(new Set(body.allergens.map(String).filter((a) => known.has(a)))) : old.allergens;
+  const customAllergens = Array.isArray(body.customAllergens)
+    ? Array.from(new Set(body.customAllergens.map((x) => String(x || '').trim().toLowerCase().slice(0, 40)).filter(Boolean))).slice(0, 30)
+    : old.customAllergens;
+  const diets = Array.isArray(body.diets) ? Array.from(new Set(body.diets.map(String).filter((d) => knownDiets.has(d)))) : old.diets;
   user.prefs = {
     allergens,
+    customAllergens,
+    diets,
     hideAllergens: body.hideAllergens === undefined ? old.hideAllergens : !!body.hideAllergens,
     jain: body.jain === undefined ? old.jain : !!body.jain,
   };

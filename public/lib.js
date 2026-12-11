@@ -406,8 +406,15 @@
     ['molluscs', /\b(mussels?|oysters?|squid|calamari|clams?|scallops?|octopus|cockles?|oyster sauce)\b/, /\bmushrooms?\b|\bvegetarian\b|\bvegan\b/, false],
   ];
 
-  /** Allergens in a recipe: [{ id, label, maybe, items: [ingredient names] }] in the standard order. */
-  function allergensFor(recipe) {
+  function allergenRoot(term) {
+    const t = String(term || '').trim().toLowerCase();
+    if (t.length >= 5 && t.endsWith('es')) return t.slice(0, -2);
+    if (t.length >= 4 && t.endsWith('s')) return t.slice(0, -1);
+    return t;
+  }
+
+  /** Allergens in a recipe: [{ id, label, maybe, custom?, items: [ingredient names] }] in the standard order, plus any user-defined custom allergens. */
+  function allergensFor(recipe, customAllergens) {
     const found = {};
     (recipe.ingredients || []).forEach((ing) => {
       const name = String(ing.name || '').toLowerCase();
@@ -420,7 +427,24 @@
         if (!f.items.includes(ing.name)) f.items.push(ing.name);
       });
     });
-    return ALLERGENS.filter((a) => found[a.id]).map((a) => ({ id: a.id, label: a.label, maybe: found[a.id].maybe, items: found[a.id].items }));
+    const out = ALLERGENS.filter((a) => found[a.id]).map((a) => ({ id: a.id, label: a.label, maybe: found[a.id].maybe, items: found[a.id].items }));
+    const custom = Array.isArray(customAllergens) ? customAllergens : [];
+    custom.forEach((raw) => {
+      const term = String(raw || '').trim().toLowerCase();
+      if (!term) return;
+      const root = allergenRoot(term);
+      const re = new RegExp('(^|[^a-z])' + root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const items = [];
+      (recipe.ingredients || []).forEach((ing) => {
+        const hay = String(ing.name || '') + ' ' + String(ing.prep || '');
+        if (re.test(hay) && !items.includes(ing.name)) items.push(ing.name);
+      });
+      if (items.length) {
+        const label = term.charAt(0).toUpperCase() + term.slice(1);
+        out.push({ id: 'custom:' + term, label, maybe: false, custom: true, items });
+      }
+    });
+    return out;
   }
 
   /* ---------- Jain diet: no root vegetables, onion, garlic, mushrooms, honey or alcohol ----------
@@ -467,6 +491,17 @@
     return { recipe: Object.assign({}, recipe, { ingredients }), swaps, ok };
   }
 
+  const DIETS = [
+    { id: 'vegetarian', label: 'Vegetarian', rule: 'Vegetarian: no meat, fish, or gelatine.' },
+    { id: 'vegan', label: 'Vegan', rule: 'Vegan: no meat, fish, dairy, eggs, honey, or gelatine.' },
+    { id: 'egg-free', label: 'Egg-free', rule: 'Egg-free: no eggs or egg-derived ingredients.' },
+    { id: 'dairy-free', label: 'Dairy-free', rule: 'Dairy-free: no milk, butter, cream, yoghurt, cheese, or paneer.' },
+    { id: 'gluten-free', label: 'Gluten-free', rule: 'Gluten-free: no wheat, barley, rye, or standard gluten flour.' },
+    { id: 'pescatarian', label: 'Pescatarian', rule: 'Pescatarian: no meat or poultry (fish and seafood are fine).' },
+    { id: 'halal', label: 'Halal', rule: 'Halal: halal-certified meat only, no pork or alcohol.' },
+    { id: 'kosher', label: 'Kosher', rule: 'Kosher: kosher-compliant ingredients only.' },
+  ];
+
   const SUPERMARKETS = [
     { id: 'ocado', name: 'Ocado', url: 'https://www.ocado.com' },
     { id: 'tesco', name: 'Tesco', url: 'https://www.tesco.com/groceries' },
@@ -478,15 +513,33 @@
   function shoppingToAgentPrompt(list, checked, opts) {
     opts = opts || {};
     const store = SUPERMARKETS.find((s) => s.id === opts.storeId) || SUPERMARKETS[0];
+    const diets = Array.isArray(opts.diets) ? opts.diets.filter(Boolean) : [];
+    const allergens = Array.isArray(opts.allergens) ? opts.allergens.filter(Boolean) : [];
+    const customAllergens = Array.isArray(opts.customAllergens) ? opts.customAllergens.filter(Boolean) : [];
     const lines = [
       'Add the following grocery items to my online shopping basket at ' + store.name + ' (' + store.url + ').',
       '',
       'Rules:',
-      '- Strictly vegetarian: no meat, fish, gelatine, or egg ingredients.',
+    ];
+    for (const d of diets) {
+      const opt = DIETS.find((x) => x.id === d);
+      lines.push('- ' + (opt ? opt.rule : 'Dietary preference: ' + d + '.'));
+    }
+    if (opts.jain) {
+      lines.push('- Jain diet: no onion, garlic, potato, carrot, other root vegetables, mushrooms, honey, alcohol, meat, fish, or egg.');
+    }
+    const avoid = allergens.map((id) => {
+      const a = ALLERGENS.find((x) => x.id === id);
+      return a ? a.label : id;
+    }).concat(customAllergens);
+    if (avoid.length) {
+      lines.push('- ALLERGENS (strictly avoid in ingredients and product labels): ' + avoid.join(', ') + '.');
+    }
+    lines.push(
       '- Choose standard own-brand or good-value pack sizes that cover the listed quantity.',
       '- Skip any item already in my basket.',
-      '- Do NOT place the order or pay. Stop at the basket review screen so I can check substitutions and checkout.',
-    ];
+      '- Do NOT place the order or pay. Stop at the basket review screen so I can check substitutions and checkout.'
+    );
     for (const g of groupByAisle(list || [])) {
       const items = g.items.filter((i) => !(checked && checked[i.key] && opts.skipChecked !== false));
       if (!items.length) continue;
@@ -502,7 +555,7 @@
   }
 
   return {
-    UNITS, DAYS, AISLES, SUPERMARKETS,
+    UNITS, DAYS, AISLES, SUPERMARKETS, DIETS,
     fmtNum, fmtAmount, fmtSpoons, fmtDuration, fmtClock, fmtBase,
     factorFor, totalSeconds, stepParts, stepPlainText, ingredientLabel,
     aisleFor, toBase, buildShoppingList, groupByAisle,

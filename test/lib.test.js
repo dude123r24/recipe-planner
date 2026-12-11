@@ -233,20 +233,46 @@ test('importer detects YouTube/Shorts IDs, social URLs, and picks largest landsc
   assert.equal(picked, 'https://cdn.example.com/hero.jpg');
 });
 
-test('shoppingToAgentPrompt builds supermarket prompt with unticked items and extras', () => {
+test('shoppingToAgentPrompt respects user dietary and allergen preferences without app-level defaults', () => {
   const list = [
     { key: 'paneer|g', name: 'paneer', qty: '400 g', aisle: 'Dairy & chilled' },
     { key: 'salt|tsp', name: 'salt', qty: '1 tsp', aisle: 'Herbs & spices' },
   ];
-  const prompt = R.shoppingToAgentPrompt(list, { 'salt|tsp': true }, {
+  const plain = R.shoppingToAgentPrompt(list, { 'salt|tsp': true }, {
     storeId: 'tesco',
     extras: [{ id: 'e1', name: 'Sourdough bread', done: false }, { id: 'e2', name: 'Milk', done: true }],
   });
-  assert.match(prompt, /Tesco/);
-  assert.match(prompt, /tesco\.com\/groceries/);
-  assert.match(prompt, /Strictly vegetarian/);
-  assert.match(prompt, /400 g paneer/);
-  assert.equal(prompt.includes('salt'), false);
-  assert.match(prompt, /Sourdough bread/);
-  assert.equal(prompt.includes('Milk'), false);
+  assert.match(plain, /Tesco/);
+  assert.match(plain, /tesco\.com\/groceries/);
+  assert.equal(/vegetarian/i.test(plain), false);
+  assert.equal(/ALLERGENS/.test(plain), false);
+  assert.match(plain, /400 g paneer/);
+  assert.equal(plain.includes('salt'), false);
+  assert.match(plain, /Sourdough bread/);
+  assert.equal(plain.includes('Milk'), false);
+
+  const custom = R.shoppingToAgentPrompt(list, {}, {
+    storeId: 'ocado',
+    diets: ['vegetarian', 'gluten-free'],
+    jain: true,
+    allergens: ['peanuts'],
+    customAllergens: ['chickpeas', 'kiwi'],
+  });
+  assert.match(custom, /Vegetarian: no meat, fish, or gelatine/);
+  assert.match(custom, /Gluten-free/);
+  assert.match(custom, /Jain diet/);
+  assert.match(custom, /ALLERGENS.*Peanuts, chickpeas, kiwi/);
+});
+
+test('allergensFor matches user-defined custom allergen foods and buildDishPrompt honours prefs', () => {
+  const r = { ingredients: [{ name: 'chickpeas', prep: 'drained' }, { name: 'fresh coriander', prep: 'chopped' }] };
+  const found = R.allergensFor(r, ['chickpea', 'kiwi', 'coriander']);
+  assert.deepEqual(found.map((a) => a.id), ['custom:chickpea', 'custom:coriander']);
+  const I = require('../importer.js');
+  const bare = I.buildDishPrompt('Lasagne', 4, { diets: [], allergens: [], customAllergens: [], jain: false });
+  assert.equal(/dietary preferences/i.test(bare), false);
+  assert.equal(/allergen/i.test(bare), false);
+  const withPrefs = I.buildDishPrompt('Lasagne', 4, { diets: ['vegan'], allergens: ['nuts'], customAllergens: ['chickpeas'], jain: false });
+  assert.match(withPrefs, /Follow these dietary preferences: vegan/);
+  assert.match(withPrefs, /Strictly exclude these allergen foods.*nuts, chickpeas/);
 });

@@ -186,14 +186,16 @@
 
   let planTimer = null;
   let planSaving = Promise.resolve();
-  function savePlan() {
+  function savePlan(immediate) {
     updateBadge();
     clearTimeout(planTimer);
-    planTimer = setTimeout(() => {
+    const run = () => {
       planSaving = planSaving
         .then(() => api('/plan', 'PUT', state.plan))
         .catch((e) => toast('Could not save plan: ' + e.message, true));
-    }, 250);
+    };
+    if (immediate) run();
+    else planTimer = setTimeout(run, 250);
   }
 
   function updateBadge() {
@@ -210,7 +212,22 @@
     const r = recipeById(recipeId);
     if (!r) return;
     state.plan.items.push({ id: uid(), recipeId, servings: r.servings, day: '' });
-    savePlan();
+    savePlan(true);
+  }
+
+  function removeFromPlan(recipeId, itemId) {
+    if (itemId) {
+      state.plan.items = state.plan.items.filter((x) => x.id !== itemId);
+    } else {
+      let idx = -1;
+      for (let i = state.plan.items.length - 1; i >= 0; i--) {
+        if (state.plan.items[i].recipeId === recipeId) { idx = i; break; }
+      }
+      if (idx === -1) return false;
+      state.plan.items.splice(idx, 1);
+    }
+    savePlan(true);
+    return true;
   }
 
   /* =============================== sheets =============================== */
@@ -390,8 +407,12 @@
           h('div', { class: 'row wrap between card-actions' },
             h('div', null, tagEls(r)),
             h('div', { class: 'row' },
-              h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); toast('Added to plan: ' + r.title); renderList(); } },
-                icon(n ? 'check' : 'plus'), n ? 'In plan ×' + n : 'Plan'),
+              h('button', { class: 'btn small', type: 'button', onclick: () => {
+                if (n) { removeFromPlan(r.id); toast('Removed from plan: ' + r.title); }
+                else { addToPlan(r.id); toast('Added to plan: ' + r.title); }
+                renderList();
+              } },
+                icon(n ? 'check' : 'plus'), n > 1 ? 'In plan ×' + n : n === 1 ? 'In plan' : 'Plan'),
               h('button', { class: 'btn small soft', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + r.servings + '/new') }, icon('play'), 'Cook')))));
       });
     }
@@ -434,25 +455,31 @@
 
   /* ---------- allergens ---------- */
   const myAllergens = () => (state.user && state.user.prefs && state.user.prefs.allergens) || [];
-  /** Which of my allergens a recipe definitely contains (from ingredient names). */
+  const myCustomAllergens = () => (state.user && state.user.prefs && state.user.prefs.customAllergens) || [];
+  /** Which of my allergens (standard or custom) a recipe contains. */
   function myHits(r) {
     const mine = myAllergens();
-    if (!mine.length) return [];
-    return R.allergensFor(r).filter((a) => mine.includes(a.id));
+    const custom = myCustomAllergens();
+    if (!mine.length && !custom.length) return [];
+    return R.allergensFor(r, custom).filter((a) => a.custom || mine.includes(a.id));
   }
   const shortLabel = (a) => a.label.replace(/ \(.*\)$/, '');
 
   function allergenPanel(r) {
-    const found = R.allergensFor(r);
+    const custom = myCustomAllergens();
+    const found = R.allergensFor(r, custom);
     const mine = myAllergens();
     return h('section', { class: 'allergens', 'aria-label': 'Allergens' },
       h('h2', null, icon('alert'), ' Allergens'),
       found.length
-        ? h('ul', { class: 'allergen-list' }, found.map((a) => h('li', { class: 'allergen' + (mine.includes(a.id) ? ' mine' : '') + (a.maybe ? ' maybe' : '') },
-            h('b', null, shortLabel(a) + (a.maybe ? ' (check label)' : '')),
-            mine.includes(a.id) ? h('span', { class: 'flag' }, 'Your allergen') : null,
-            h('div', { class: 'small-text muted' }, 'From: ' + a.items.join(', ')))))
-        : h('p', { class: 'muted' }, 'None of the 14 common allergens found in the ingredient names.'),
+        ? h('ul', { class: 'allergen-list' }, found.map((a) => {
+            const isMine = a.custom || mine.includes(a.id);
+            return h('li', { class: 'allergen' + (isMine ? ' mine' : '') + (a.maybe ? ' maybe' : '') },
+              h('b', null, shortLabel(a) + (a.maybe ? ' (check label)' : '')),
+              isMine ? h('span', { class: 'flag' }, 'Your allergen') : null,
+              h('div', { class: 'small-text muted' }, 'From: ' + a.items.join(', ')));
+          }))
+        : h('p', { class: 'muted' }, 'None of the 14 common allergens or your custom allergens found in the ingredient names.'),
       h('p', { class: 'small-text muted' }, 'Worked out from ingredient names only. Always check the labels of the products you use, especially when you cook for someone with an allergy.'));
   }
 
@@ -547,7 +574,22 @@
         resumable ? h('button', { class: 'btn big', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + saved.servings + '/resume') },
           'Resume (step ' + (saved.idx + 1) + ' of ' + r.steps.length + ')') : null,
         h('div', { class: 'row wrap' },
-          h('button', { class: 'btn small', type: 'button', onclick: () => { addToPlan(r.id); state.plan.items[state.plan.items.length - 1].servings = servings; savePlan(); toast('Added to plan'); } }, icon('plus'), 'Add to plan'),
+          (() => {
+            const inPlan = () => state.plan.items.filter((x) => x.recipeId === r.id).length;
+            const pb = h('button', { class: 'btn small', type: 'button' });
+            function syncPlanBtn() {
+              const c = inPlan();
+              pb.textContent = '';
+              pb.append(icon(c ? 'check' : 'plus'), c ? 'Remove from plan' + (c > 1 ? ' (×' + c + ')' : '') : 'Add to plan');
+            }
+            pb.onclick = () => {
+              if (inPlan()) { removeFromPlan(r.id); toast('Removed from plan'); }
+              else { addToPlan(r.id); state.plan.items[state.plan.items.length - 1].servings = servings; savePlan(true); toast('Added to plan'); }
+              syncPlanBtn();
+            };
+            syncPlanBtn();
+            return pb;
+          })(),
           r.access === 'owner' ? h('button', { class: 'btn small', type: 'button', onclick: () => openShare(r) }, icon('users'), 'Share') : null,
           canEdit(r) ? h('button', { class: 'btn small', type: 'button', onclick: () => go('#/edit/' + r.id) }, icon('pencil'), 'Edit') : null,
           h('button', { class: 'btn small', type: 'button', 'aria-label': 'More actions', onclick: openMoreActions }, icon('more'), 'More'))),
@@ -903,7 +945,7 @@
                 R.DAYS.map((d) => h('option', { value: d }, d)))))),
           h('div', { class: 'row mt-12' },
             h('button', { class: 'btn small soft', type: 'button', onclick: () => go('#/cook/' + r.id + '/' + it.servings + '/new') }, icon('play'), 'Cook'),
-            h('button', { class: 'btn small danger', type: 'button', onclick: () => { state.plan.items = state.plan.items.filter((x) => x.id !== it.id); savePlan(); draw(); } }, 'Remove'))));
+            h('button', { class: 'btn small danger', type: 'button', onclick: () => { removeFromPlan(r.id, it.id); toast('Removed from plan'); draw(); } }, 'Remove'))));
       });
 
       const list = R.buildShoppingList(valid, state.recipes.map((x) => (isJain() ? R.jainVersion(x).recipe : x)));
@@ -912,7 +954,7 @@
           h('div', { class: 'muted' }, valid.length + (valid.length === 1 ? ' meal' : ' meals') + ' · ' + list.length + ' items to buy'),
           h('div', { class: 'stack mt-12' },
             h('button', { class: 'btn primary big', type: 'button', onclick: () => go('#/shop') }, icon('cart'), 'View shopping list'),
-            h('button', { class: 'btn danger', type: 'button', onclick: async () => { if (await confirmSheet('Clear plan', 'Remove all meals from your plan?', 'Clear plan', true)) { state.plan = { items: [], checked: {} }; savePlan(); draw(); } } }, 'Clear plan'))));
+            h('button', { class: 'btn danger', type: 'button', onclick: async () => { if (await confirmSheet('Clear plan', 'Remove all meals from your plan?', 'Clear plan', true)) { state.plan = { items: [], checked: {}, extras: [] }; savePlan(true); draw(); } } }, 'Clear plan'))));
     }
 
     function openPicker() {
@@ -932,7 +974,9 @@
           .forEach((r) => {
             listEl.append(h('div', { class: 'edit-row row between' },
               h('div', { class: 'grow' }, h('b', null, r.title), h('div', { class: 'small-text muted' }, metaLine(r) + (c[r.id] ? ' · in plan ×' + c[r.id] : ''))),
-              h('button', { class: 'btn small soft', type: 'button', onclick: () => { addToPlan(r.id); drawList(); draw(); } }, icon('plus'), 'Add')));
+              h('div', { class: 'row' },
+                c[r.id] ? h('button', { class: 'btn small danger', type: 'button', onclick: () => { removeFromPlan(r.id); drawList(); draw(); } }, 'Remove') : null,
+                h('button', { class: 'btn small soft', type: 'button', onclick: () => { addToPlan(r.id); drawList(); draw(); } }, icon('plus'), 'Add'))));
           });
         if (!listEl.childNodes.length) listEl.append(h('p', { class: 'muted' }, 'No recipes found.'));
       }
@@ -1021,7 +1065,16 @@
       function drawAgent() {
         box.textContent = '';
         const store = R.SUPERMARKETS.find((s) => s.id === storeId) || R.SUPERMARKETS[0];
-        const prompt = R.shoppingToAgentPrompt(list, state.plan.checked, { storeId, extras: state.plan.extras, skipChecked: true });
+        const prefs = (state.user && state.user.prefs) || {};
+        const prompt = R.shoppingToAgentPrompt(list, state.plan.checked, {
+          storeId,
+          extras: state.plan.extras,
+          skipChecked: true,
+          diets: prefs.diets || [],
+          jain: !!prefs.jain,
+          allergens: prefs.allergens || [],
+          customAllergens: prefs.customAllergens || [],
+        });
         const ta = h('textarea', { rows: 8, readonly: true, 'aria-label': 'Agent shopping prompt' }, prompt);
         append(box,
           h('p', { class: 'muted small-text' }, 'Pick your supermarket, copy the prompt, and paste it into Gemini in Chrome, Claude in Chrome, or ChatGPT Agent. Aldi and Lidl do not offer direct UK grocery delivery sites.'),
@@ -1419,22 +1472,46 @@
     const allergenBox = h('div', { class: 'stack' });
     function drawAllergens() {
       allergenBox.textContent = '';
-      const prefs = state.user.prefs || { allergens: [], hideAllergens: false };
+      const prefs = Object.assign({ allergens: [], customAllergens: [], diets: [], hideAllergens: false, jain: false }, state.user.prefs || {});
       const save = async (next) => {
-        try { const r = await api("/account/prefs", "PUT", next); state.user = r.user; drawAllergens(); render(); }
+        try { const r = await api('/account/prefs', 'PUT', next); state.user = r.user; drawAllergens(); render(); }
         catch (e) { toast(e.message, true); }
       };
+      const customIn = h('input', { type: 'text', placeholder: 'e.g. chickpeas, kiwi, coriander', 'aria-label': 'Add custom allergen food', maxlength: '40' });
+      const addCustom = () => {
+        const v = customIn.value.trim().toLowerCase();
+        if (!v) return;
+        customIn.value = '';
+        if (prefs.customAllergens.includes(v)) return;
+        save({ customAllergens: prefs.customAllergens.concat(v) });
+      };
+      customIn.addEventListener('keydown', onEnter(addCustom));
       allergenBox.append(
-        h('p', { class: 'small-text muted' }, 'Tap the allergens you avoid. Recipes that contain them are marked.'),
+        h('p', { class: 'small-text muted' }, 'Tap the allergens you avoid, or add your own allergen foods below. Recipes that contain them are marked.'),
         h('div', { class: 'chips wrap-chips', role: 'group', 'aria-label': 'My allergens' }, R.ALLERGENS.map((a) => {
           const on = prefs.allergens.includes(a.id);
           return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
             onclick: () => save({ allergens: on ? prefs.allergens.filter((x) => x !== a.id) : prefs.allergens.concat(a.id) }) }, shortLabel(a));
         })),
+        h('h3', null, 'Your own allergen foods'),
+        h('div', { class: 'row' },
+          customIn,
+          h('button', { class: 'btn small', type: 'button', onclick: addCustom }, icon('plus'), 'Add')),
+        prefs.customAllergens.length ? h('div', { class: 'chips wrap-chips', role: 'group', 'aria-label': 'Custom allergens' },
+          prefs.customAllergens.map((term) => h('button', {
+            class: 'chip on', type: 'button', 'aria-label': 'Remove allergen ' + term,
+            onclick: () => save({ customAllergens: prefs.customAllergens.filter((x) => x !== term) }),
+          }, term + ' ×'))) : null,
         h('label', { class: 'toggle-row' },
           h('input', { type: 'checkbox', checked: prefs.hideAllergens, onchange: (e) => save({ hideAllergens: e.target.checked }) }),
           h('span', null, 'Hide recipes that contain my allergens')),
-        h('h3', null, 'Diet'),
+        h('h3', null, 'Dietary preferences'),
+        h('p', { class: 'small-text muted' }, 'Optional per-user rules used for AI recipe generation and supermarket shopping prompts. None are enforced by default.'),
+        h('div', { class: 'chips wrap-chips', role: 'group', 'aria-label': 'Dietary preferences' }, R.DIETS.map((d) => {
+          const on = prefs.diets.includes(d.id);
+          return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
+            onclick: () => save({ diets: on ? prefs.diets.filter((x) => x !== d.id) : prefs.diets.concat(d.id) }) }, d.label);
+        })),
         h('label', { class: 'toggle-row' },
           h('input', { type: 'checkbox', checked: !!prefs.jain, onchange: (e) => save({ jain: e.target.checked }) }),
           h('span', null, 'I follow a Jain diet')),

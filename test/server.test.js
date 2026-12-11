@@ -495,14 +495,26 @@ test('sample recipes: admin offers recipes, another user adds copies once', asyn
   assert.equal((await other.call('POST', '/api/samples/copy', {})).json.added, 0);
 });
 
-test('allergen preferences are saved per user and only known allergens are kept', async () => {
-  const r = await owner.call('PUT', '/api/account/prefs', { allergens: ['milk', 'nuts', 'nonsense'], hideAllergens: true });
+test('allergen, custom allergen, and dietary preferences are saved per user', async () => {
+  const r = await owner.call('PUT', '/api/account/prefs', {
+    allergens: ['milk', 'nuts', 'nonsense'],
+    customAllergens: ['Chickpeas', ' kiwi ', 'chickpeas'],
+    diets: ['vegetarian', 'unknown-diet'],
+    hideAllergens: true,
+  });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.user.prefs, { allergens: ['milk', 'nuts'], hideAllergens: true, jain: false });
+  assert.deepEqual(r.json.user.prefs, {
+    allergens: ['milk', 'nuts'],
+    customAllergens: ['chickpeas', 'kiwi'],
+    diets: ['vegetarian'],
+    hideAllergens: true,
+    jain: false,
+  });
   assert.equal((await owner.call('PUT', '/api/account/prefs', { jain: true })).json.user.prefs.jain, true);
   assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.allergens, ['milk', 'nuts']); // unchanged
-  assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.allergens, ['milk', 'nuts']);
-  await owner.call('PUT', '/api/account/prefs', { allergens: [], hideAllergens: false, jain: false });
+  assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.customAllergens, ['chickpeas', 'kiwi']);
+  assert.deepEqual((await owner.call('GET', '/api/session')).json.user.prefs.diets, ['vegetarian']);
+  await owner.call('PUT', '/api/account/prefs', { allergens: [], customAllergens: [], diets: [], hideAllergens: false, jain: false });
 });
 
 test('photo upload: only small real images, served back, usable on a recipe', async () => {
