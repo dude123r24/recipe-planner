@@ -61,6 +61,8 @@
     copy: 'M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
     trash: 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6',
     more: 'M12 12h.01M19 12h.01M5 12h.01',
+    'chevron-up': 'm18 15-6-6-6 6',
+    'chevron-down': 'm6 9 6 6 6-6',
   };
   function icon(name, size) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -122,7 +124,7 @@
 
   async function copyOrShow(text, label) {
     const cap = label.charAt(0).toUpperCase() + label.slice(1);
-    if (await copyText(text)) { toast(cap + ' copied to clipboard.'); return; }
+    if (await copyText(text)) { toast(cap + ' copied'); return; }
     const ta = h('textarea', { rows: 12, readonly: true }, text);
     const close = openSheet('Copy ' + label, h('div', { class: 'stack' },
       h('p', { class: 'muted small-text' }, 'Your browser blocked automatic copying. Press and hold in the box, select all, then copy.'),
@@ -303,7 +305,7 @@
   function viewRecipes(app) {
     setChrome({ title: 'Recipes', nav: 'recipes' });
     const search = h('input', {
-      type: 'search', placeholder: 'Search recipes, tags or ingredients', value: state.search,
+      type: 'search', placeholder: 'Search recipes', value: state.search,
       'aria-label': 'Search recipes',
       oninput: (e) => { state.search = e.target.value; renderList(); },
     });
@@ -424,7 +426,7 @@
         h('h3', { class: 'section-head' }, 'Method'),
         h('ol', { class: 'step-list' }, r.steps.map((s, i) =>
           h('li', null,
-            h('span', { class: 'step-num' }, String(i + 1)),
+            h('span', { class: 'step-num' }, String(i + 1).padStart(2, '0')),
             h('div', null,
               s.title ? h('b', null, s.title) : null,
               h('div', null, stepNodes(s.text, r.ingredients, f)),
@@ -559,9 +561,9 @@
             h('input', { type: 'text', class: 'grow', value: ing.name, placeholder: 'Ingredient', 'aria-label': 'Ingredient name', oninput: (e) => { ing.name = e.target.value; dirty = true; } })),
           h('div', { class: 'row' },
             h('input', { type: 'text', class: 'grow', value: ing.prep || '', placeholder: 'Note (e.g. chopped)', 'aria-label': 'Note', oninput: (e) => { ing.prep = e.target.value; dirty = true; } }),
-            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move up', onclick: () => move(draft.ingredients, i, -1) }, '▲'),
-            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move down', onclick: () => move(draft.ingredients, i, 1) }, '▼'),
-            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove ingredient', onclick: () => { draft.ingredients.splice(i, 1); dirty = true; draw(); } }, icon('x')))));
+            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move up', onclick: () => move(draft.ingredients, i, -1) }, icon('chevron-up', 16)),
+            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move down', onclick: () => move(draft.ingredients, i, 1) }, icon('chevron-down', 16)),
+            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove ingredient', onclick: () => { draft.ingredients.splice(i, 1); dirty = true; draw(); } }, icon('x', 16)))));
       });
       append(form, h('button', { class: 'btn mt-8', type: 'button', onclick: () => { draft.ingredients.push({ id: nextIngId(), name: '', amount: 0, unit: '', prep: '' }); dirty = true; draw(); } }, icon('plus'), 'Add ingredient'));
 
@@ -586,7 +588,7 @@
         draft.ingredients.filter((x) => x.name.trim()).map((x) => h('option', { value: x.id }, x.name)));
         append(form, h('div', { class: 'edit-row' },
           h('div', { class: 'row' },
-            h('span', { class: 'step-num' }, String(i + 1)),
+            h('span', { class: 'step-num' }, String(i + 1).padStart(2, '0')),
             h('input', { type: 'text', class: 'grow', value: st.title || '', placeholder: 'Step title', 'aria-label': 'Step title', oninput: (e) => { st.title = e.target.value; dirty = true; } })),
           ta, preview,
           h('div', { class: 'row' },
@@ -594,9 +596,9 @@
             h('input', { type: 'number', min: '0', step: '0.5', inputmode: 'decimal', class: 'amt', value: st.timerSeconds ? String(parseFloat((st.timerSeconds / 60).toFixed(2))) : '', placeholder: 'min', 'aria-label': 'Timer minutes', oninput: (e) => { st.timerSeconds = Math.round((parseFloat(e.target.value) || 0) * 60); dirty = true; } })),
           h('div', { class: 'row' },
             h('span', { class: 'muted small-text grow' }, 'Timer in minutes (optional)'),
-            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step up', onclick: () => move(draft.steps, i, -1) }, '▲'),
-            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step down', onclick: () => move(draft.steps, i, 1) }, '▼'),
-            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove step', onclick: () => { draft.steps.splice(i, 1); dirty = true; draw(); } }, icon('x')))));
+            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step up', onclick: () => move(draft.steps, i, -1) }, icon('chevron-up', 16)),
+            h('button', { class: 'btn small mini', type: 'button', 'aria-label': 'Move step down', onclick: () => move(draft.steps, i, 1) }, icon('chevron-down', 16)),
+            h('button', { class: 'btn small mini danger', type: 'button', 'aria-label': 'Remove step', onclick: () => { draft.steps.splice(i, 1); dirty = true; draw(); } }, icon('x', 16)))));
       });
       append(form, h('button', { class: 'btn mt-8', type: 'button', onclick: () => { draft.steps.push({ title: '', text: '', timerSeconds: 0 }); dirty = true; draw(); } }, icon('plus'), 'Add step'));
 
@@ -661,8 +663,8 @@
         ? { type: 'url', inputmode: 'url', placeholder: 'https://… recipe page', 'aria-label': 'Recipe web address', autocomplete: 'off' }
         : { type: 'text', placeholder: 'e.g. Butter chicken, Tiramisu', 'aria-label': 'Dish name', maxlength: '120', autocomplete: 'off' });
       const status = h('p', { class: 'small-text muted', 'aria-live': 'polite' },
-        mode === 'url' ? 'Ingredients, servings, steps and the photo are filled in for you.'
-          : 'Your AI writes its best version of the dish. Uses the AI provider in Settings.');
+        mode === 'url' ? 'Imports ingredients, servings, steps and photo'
+          : 'Writes a recipe from a dish name using your AI provider in Settings');
       const btn = h('button', { class: 'btn primary', type: 'submit' }, mode === 'url' ? 'Import' : 'Write recipe');
       async function run(e, forceAi) {
         if (e) e.preventDefault();
@@ -881,7 +883,7 @@
         h('h2', null, 'Method'),
         h('ol', { class: 'step-list' }, r.steps.map((s, i) =>
           h('li', null,
-            h('span', { class: 'step-num' }, String(i + 1)),
+            h('span', { class: 'step-num' }, String(i + 1).padStart(2, '0')),
             h('div', null,
               s.title ? h('b', null, s.title) : null,
               h('div', null, stepNodes(s.text, r.ingredients, f)),
@@ -1167,9 +1169,13 @@
     }
     drawAi();
 
-    const settingsGroup = (title, bodyEl) => h('details', { class: 'settings-group' },
-      h('summary', null, title),
-      h('div', { class: 'settings-group-body stack' }, bodyEl));
+    const settingsGroup = (title, bodyEl) => {
+      const chev = icon('chevron-down', 16);
+      chev.setAttribute('class', 'i chev');
+      return h('details', { class: 'settings-group' },
+        h('summary', null, h('span', null, title), chev),
+        h('div', { class: 'settings-group-body stack' }, bodyEl));
+    };
 
     const backupBox = h('div', { class: 'stack' },
       h('a', { class: 'btn big', href: '/api/export', download: 'recipe-planner-backup.json' }, icon('download'), 'Export my recipes (JSON)'),
@@ -1254,6 +1260,7 @@
   }
 
   function viewLogin(app) {
+    document.title = 'Recipe Planner';
     const email = h('input', { type: 'email', autocomplete: 'username', inputmode: 'email', autocapitalize: 'none', onkeydown: onEnter(submit) });
     const pw = h('input', { type: 'password', autocomplete: 'current-password', onkeydown: onEnter(submit) });
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
@@ -1262,13 +1269,48 @@
       try { const res = await api('/login', 'POST', { email: email.value, password: pw.value }); afterAuth(res.user); }
       catch (e) { err.textContent = e.message; err.hidden = false; }
     }
-    authShell(app, 'Recipe Planner', pendingSave() ? 'Log in to save the shared recipe to your account.' : 'Log in to see your recipes.',
 
-      field('Email', email), field('Password', pw), err,
-      h('button', { class: 'btn primary big', type: 'button', onclick: submit }, 'Log in'),
-      state.setupRequired ? h('a', { class: 'btn big', href: '#/register' }, 'Create the first account') : null,
-      pendingSave() ? h('a', { class: 'btn big', href: '#/register' }, 'Create an account') : null,
-      h('p', { class: 'muted small-text' }, 'Forgot your password? Ask whoever runs this site for a reset link.'));
+    const preview = h('div', { class: 'landing-stage', 'aria-hidden': 'true' },
+      h('div', { class: 'landing-preview' },
+        h('div', { class: 'landing-preview-bar' }, h('div')),
+        h('div', { class: 'landing-preview-head' },
+          h('div', null,
+            h('div', { class: 'landing-preview-step' }, 'Step 01 / 05 · Paneer Makhani'),
+            h('div', { class: 'landing-preview-title' }, 'Marinate the paneer')),
+          h('span', { class: 'landing-preview-step' }, 'Serves 4')),
+        h('p', { class: 'landing-preview-body' },
+          'Toss ', h('b', { class: 'ing' }, '400 g paneer'), ' with ',
+          h('b', { class: 'ing' }, '3 tbsp greek yoghurt'), ', ',
+          h('b', { class: 'ing' }, '1 tsp kashmiri chilli powder'), ' and a pinch of salt. Leave to marinate.'),
+        h('div', { class: 'landing-preview-timer' },
+          h('div', null,
+            h('div', { class: 'landing-timer-clock' }, '20:00'),
+            h('div', { class: 'landing-timer-meta' }, 'Step timer · screen stays awake')),
+          h('span', { class: 'landing-timer-pill' }, icon('play', 14), 'Start'))),
+      h('div', { class: 'landing-ledger' },
+        h('div', { class: 'landing-ledger-head' },
+          h('span', null, 'Shopping list · grouped by aisle'),
+          h('span', { class: 'landing-preview-step' }, '2 meals')),
+        h('ul', { class: 'landing-ledger-rows' },
+          h('li', null, h('span', { class: 'landing-ledger-qty' }, '700 g'), h('span', null, 'tomatoes'), h('span', { class: 'landing-ledger-aisle' }, 'Fresh produce')),
+          h('li', null, h('span', { class: 'landing-ledger-qty' }, '400 g'), h('span', null, 'paneer'), h('span', { class: 'landing-ledger-aisle' }, 'Dairy & chilled')),
+          h('li', null, h('span', { class: 'landing-ledger-qty' }, '3 tbsp'), h('span', null, 'fresh coriander'), h('span', { class: 'landing-ledger-aisle' }, 'Fresh produce')))));
+
+    const panel = h('div', { class: 'landing-panel' },
+      h('div', null,
+        h('div', { class: 'landing-brand' }, icon('chef-hat', 20), h('span', null, 'Recipe Planner')),
+        h('h1', { class: 'landing-title' }, 'Plan the week, shop by aisle, cook step by step'),
+        h('p', { class: 'landing-sub' }, pendingSave()
+          ? 'Sign in to save the shared recipe to your kitchen book'
+          : 'A private kitchen book for your recipes, weekly meals and timed cooking steps')),
+      h('div', { class: 'card landing-form' },
+        field('Email', email), field('Password', pw), err,
+        h('button', { class: 'btn primary big mt-8', type: 'button', onclick: submit }, 'Log in'),
+        state.setupRequired ? h('a', { class: 'btn big', href: '#/register' }, 'Create the first account') : null,
+        pendingSave() ? h('a', { class: 'btn big', href: '#/register' }, 'Create an account') : null),
+      h('p', { class: 'muted small-text' }, 'Need a password reset? Ask your site admin for a link'));
+
+    append(app, h('div', { class: 'landing view-enter' }, panel, preview));
   }
 
   function viewRegister(app, token) {
@@ -1505,15 +1547,20 @@
 
     const bar = h('div', null);
     const progress = h('div', { class: 'cook-progress', role: 'progressbar', 'aria-valuemin': '1', 'aria-valuemax': String(recipe.steps.length), 'aria-valuenow': String(cook.idx + 1) }, bar);
-    bar.style.width = (((cook.idx + 1) / recipe.steps.length) * 100) + '%';
+    bar.style.transform = 'scaleX(' + ((cook.idx + 1) / recipe.steps.length) + ')';
 
     let timerBox;
     if (t) {
       const clock = h('div', { class: 'timer-clock', 'aria-live': 'off' }, t.done ? '00:00' : R.fmtClock(remaining(t)));
+      const meterBar = h('div', null);
+      const frac = t.total > 0 ? Math.max(0, Math.min(1, 1 - remaining(t) / t.total)) : 0;
+      meterBar.style.transform = 'scaleX(' + (t.done ? 1 : frac) + ')';
       ui.clock = clock;
+      ui.meter = meterBar;
       timerBox = h('div', { class: 'timer-box' + (t.done ? ' done' : t.endAt ? ' running' : '') },
         clock,
-        h('div', { class: 'small-text muted' }, t.done ? 'Time is up!' : t.endAt ? 'Running' : 'Ready'),
+        h('div', { class: 'small-text muted' }, t.done ? 'Time is up' : t.endAt ? 'Running' : 'Ready'),
+        h('div', { class: 'timer-meter', 'aria-hidden': 'true' }, meterBar),
         h('div', { class: 'row' },
           t.done
             ? h('button', { class: 'btn primary', type: 'button', onclick: () => { ensureAudio(); t.done = false; t.left = t.total; saveCook(); renderCook(); } }, icon('rotate-ccw'), 'Restart')
@@ -1530,7 +1577,7 @@
     }
 
     const body = h('div', { class: 'cook-body' },
-      h('div', { class: 'cook-step-label' }, 'Step ' + (cook.idx + 1) + ' of ' + recipe.steps.length),
+      h('div', { class: 'cook-step-label' }, 'Step ' + String(cook.idx + 1).padStart(2, '0') + ' / ' + String(recipe.steps.length).padStart(2, '0')),
       h('h2', null, step.title || 'Step ' + (cook.idx + 1)),
       h('p', { class: 'cook-text' }, stepNodes(step.text, recipe.ingredients, f)),
       timerBox);
@@ -1578,6 +1625,10 @@
     if (!cook) return;
     const t = cook.timers[cook.idx];
     if (t && cook.ui.clock) cook.ui.clock.textContent = t.done ? '00:00' : R.fmtClock(remaining(t));
+    if (t && cook.ui.meter) {
+      const frac = t.total > 0 ? Math.max(0, Math.min(1, 1 - remaining(t) / t.total)) : 0;
+      cook.ui.meter.style.transform = 'scaleX(' + (t.done ? 1 : frac) + ')';
+    }
     document.querySelectorAll('.timer-chip').forEach((chip) => {
       const tm = cook.timers[chip.dataset.idx];
       const c = chip.querySelector('.chip-clock');
@@ -1632,7 +1683,7 @@
     }
     draw();
     const close = openSheet('Ingredients (serves ' + servings + ')', h('div', null,
-      h('p', { class: 'muted small-text' }, 'Tick things off as you get them ready.'),
+      h('p', { class: 'muted small-text' }, 'Tick items as you prep'),
       list,
       h('div', { class: 'stack mt-16' }, h('button', { class: 'btn primary big', type: 'button', onclick: () => close() }, 'Back to cooking'))));
   }
