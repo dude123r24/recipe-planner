@@ -688,6 +688,10 @@ route('GET', '/api/recipes', true, ({ user }) =>
 route('POST', '/api/recipes', true, async ({ user, body }) => {
   if (db.recipes.filter((r) => r.ownerId === user.id).length >= 1000) throw new HttpError(400, 'Recipe limit reached');
   const recipe = Object.assign(cleanRecipe(body, newId()), { ownerId: user.id, seedId: null, shares: [], updatedAt: new Date().toISOString() });
+  if (!recipe.image) {
+    const auto = await autoPhotoFor(recipe.title, recipe.description, aiConfigOf(user));
+    if (auto) Object.assign(recipe, auto);
+  }
   db.recipes.push(recipe);
   await persist();
   return reply(201, outRecipe(recipe, user));
@@ -940,20 +944,38 @@ route('POST', '/api/account/ai/test', true, async ({ user }) => runImport(async 
 route('POST', '/api/import/url', true, async ({ user, body }) => runImport(async () => {
   const url = str(body && body.url, 1000, 'Link', true);
   importLimit(user);
-  return importer.importRecipe(url, aiConfigOf(user), body && body.mode === 'ai' ? 'ai' : 'auto');
+  const aiCfg = aiConfigOf(user);
+  const out = await importer.importRecipe(url, aiCfg, body && body.mode === 'ai' ? 'ai' : 'auto');
+  if (out && out.recipe && !out.recipe.image) {
+    const auto = await autoPhotoFor(out.recipe.title, out.recipe.description, aiCfg);
+    if (auto) Object.assign(out.recipe, auto);
+  }
+  return out;
 }));
 
 route('POST', '/api/import/dish', true, async ({ user, body }) => runImport(async () => {
   const name = str(body && body.name, 120, 'Dish name', true);
   importLimit(user);
-  return importer.generateRecipe(aiConfigOf(user), name, body && body.servings, prefsOf(user));
+  const aiCfg = aiConfigOf(user);
+  const out = await importer.generateRecipe(aiCfg, name, body && body.servings, prefsOf(user));
+  if (out && out.recipe && !out.recipe.image) {
+    const auto = await autoPhotoFor(out.recipe.title, out.recipe.description, aiCfg);
+    if (auto) Object.assign(out.recipe, auto);
+  }
+  return out;
 }));
 
 route('POST', '/api/import/text', true, async ({ user, body }) => runImport(async () => {
   const text = str(body && body.text, 40000, 'Recipe text', true);
   const source = cleanUrl(body && body.source, 'Source link');
   importLimit(user);
-  return importer.importFromText(text, aiConfigOf(user), source);
+  const aiCfg = aiConfigOf(user);
+  const out = await importer.importFromText(text, aiCfg, source);
+  if (out && out.recipe && !out.recipe.image) {
+    const auto = await autoPhotoFor(out.recipe.title, out.recipe.description, aiCfg);
+    if (auto) Object.assign(out.recipe, auto);
+  }
+  return out;
 }));
 
 /* --- personal preferences (allergens and diet) --- */
@@ -978,9 +1000,38 @@ route('PUT', '/api/account/prefs', true, async ({ user, body }) => {
   return { user: publicUser(user) };
 });
 
-/* --- photos: upload your own, or find one on Wikimedia Commons --- */
+/* --- photos: upload your own, auto-generate with AI, or search Openverse/Wikimedia --- */
 const PHOTO_DIR = path.join(DATA_DIR, 'photos');
 const PHOTO_TYPES = [['jpg', [0xff, 0xd8, 0xff]], ['png', [0x89, 0x50, 0x4e, 0x47]], ['webp', [0x52, 0x49, 0x46, 0x46]]];
+
+function savePhotoBuffer(buf, maxBytes) {
+  if (!buf || buf.length < 16 || buf.length > maxBytes) return null;
+  const type = PHOTO_TYPES.find(([, magic]) => magic.every((b, i) => buf[i] === b));
+  if (!type) return null;
+  fs.mkdirSync(PHOTO_DIR, { recursive: true });
+  const name = crypto.randomUUID() + '.' + type[0];
+  fs.writeFileSync(path.join(PHOTO_DIR, name), buf);
+  return '/photos/' + name;
+}
+
+async function autoPhotoFor(title, description, aiCfg, force) {
+  if (!force && process.env.AUTO_PHOTO === '0') return null;
+  if (!title || String(title).trim().length < 2) return null;
+  try {
+    if (aiCfg && (aiCfg.provider === 'gemini' || aiCfg.provider === 'openai')) {
+      const gen = await importer.generateDishImage(aiCfg, title, description);
+      if (gen && gen.buffer) {
+        const url = savePhotoBuffer(gen.buffer, 5 * 1024 * 1024);
+        if (url) return { image: url, imageCredit: '', imageCreditUrl: '', via: 'ai' };
+      }
+    }
+  } catch (e) { /* fall through to stock search */ }
+  try {
+    const stock = await importer.findBestStockPhoto(title);
+    if (stock && stock.url) return { image: stock.url, imageCredit: stock.credit || '', imageCreditUrl: stock.creditUrl || '', via: 'stock' };
+  } catch (e) { /* ignore */ }
+  return null;
+}
 
 route('POST', '/api/photos', true, async ({ user, body }) => {
   if (photoHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many uploads. Try again later.');
@@ -990,13 +1041,20 @@ route('POST', '/api/photos', true, async ({ user, body }) => {
   if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Send the photo as base64 data');
   const buf = Buffer.from(data, 'base64');
   if (buf.length < 16 || buf.length > 900 * 1024) throw new HttpError(400, 'The photo must be under 900 KB');
-  const type = PHOTO_TYPES.find(([, magic]) => magic.every((b, i) => buf[i] === b));
-  if (!type) throw new HttpError(400, 'Only JPEG, PNG or WebP photos are accepted');
-  fs.mkdirSync(PHOTO_DIR, { recursive: true });
-  const name = crypto.randomUUID() + '.' + type[0];
-  fs.writeFileSync(path.join(PHOTO_DIR, name), buf);
-  return reply(201, { url: '/photos/' + name });
+  const url = savePhotoBuffer(buf, 900 * 1024);
+  if (!url) throw new HttpError(400, 'Only JPEG, PNG or WebP photos are accepted');
+  return reply(201, { url });
 });
+
+route('POST', '/api/photos/generate', true, async ({ user, body }) => runImport(async () => {
+  const title = str(body && body.title, 120, 'Dish title', true);
+  const description = str(body && body.description, 500, 'Description');
+  if (photoHits.blocked('u:' + user.id)) throw new HttpError(429, 'Too many photo requests. Try again later.');
+  photoHits.add('u:' + user.id);
+  const res = await autoPhotoFor(title, description, aiConfigOf(user), true);
+  if (!res) throw new HttpError(422, 'Could not find or generate a photo for that dish right now.');
+  return { url: res.image, credit: res.imageCredit, creditUrl: res.imageCreditUrl, via: res.via };
+}));
 
 route('GET', '/api/photos/search', true, async ({ req, user }) => runImport(async () => {
   const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().slice(0, 100);

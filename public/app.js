@@ -794,10 +794,28 @@
         redraw();
       } catch (err) { toast(err.message || 'Could not use that photo', true); }
     } });
+    const genBtn = h('button', { class: 'btn small', type: 'button', onclick: async () => {
+      const title = (draft.title || '').trim();
+      if (title.length < 2) { toast('Enter a recipe title first', true); return; }
+      genBtn.disabled = true;
+      genBtn.textContent = 'Generating…';
+      try {
+        const res = await api('/photos/generate', 'POST', { title, description: draft.description || '' });
+        Object.assign(draft, { image: res.url, imageCredit: res.credit || '', imageCreditUrl: res.creditUrl || '' });
+        toast(res.via === 'ai' ? 'AI dish photo created' : 'Dish photo found');
+        redraw();
+      } catch (err) {
+        toast(err.message || 'Could not generate a photo', true);
+        genBtn.disabled = false;
+        genBtn.textContent = draft.image ? 'Regenerate photo' : 'Auto photo';
+      }
+    } }, draft.image ? 'Regenerate photo' : 'Auto photo');
     return h('div', { class: 'field' }, h('span', null, 'Photo'),
       draft.image ? h('img', { class: 'edit-photo', src: draft.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.target.remove(); } }) : null,
       draft.image && draft.imageCredit ? h('p', { class: 'photo-credit' }, draft.imageCredit) : null,
+      !draft.image ? h('p', { class: 'small-text muted' }, 'Leave blank to automatically generate or fetch a dish photo when you save.') : null,
       h('div', { class: 'row wrap' },
+        genBtn,
         h('button', { class: 'btn small', type: 'button', onclick: () => file.click() }, icon('upload'), draft.image ? 'Replace with my photo' : 'Upload my photo'),
         h('button', { class: 'btn small', type: 'button', onclick: () => openPhotoSearch(draft.title, (p) => { Object.assign(draft, { image: p.url, imageCredit: p.credit, imageCreditUrl: p.creditUrl }); redraw(); }) }, icon('eye'), 'Find a photo'),
         draft.image ? h('button', { class: 'btn small danger', type: 'button', onclick: () => { Object.assign(draft, { image: '', imageCredit: '', imageCreditUrl: '' }); redraw(); } }, 'Remove') : null),

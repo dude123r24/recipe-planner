@@ -275,4 +275,7 @@ test('allergensFor matches user-defined custom allergen foods and buildDishPromp
   const withPrefs = I.buildDishPrompt('Lasagne', 4, { diets: ['vegan'], allergens: ['nuts'], customAllergens: ['chickpeas'], jain: false });
   assert.match(withPrefs, /Follow these dietary preferences: vegan/);
   assert.match(withPrefs, /Strictly exclude these allergen foods.*nuts, chickpeas/);
+  const imgPrompt = I.buildImagePrompt('Chana Masala', 'Spiced chickpea curry');
+  assert.match(imgPrompt, /Chana Masala/);
+  assert.match(imgPrompt, /no watermark/);
 });

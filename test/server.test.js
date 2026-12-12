@@ -9,6 +9,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.SETUP_CODE = 'TEST-SETUP-CODE';
 process.env.REGISTER_LIMIT = '100';
+process.env.AUTO_PHOTO = '0';
 // TEST_DATABASE_URL runs this suite against PostgreSQL. Its tables are dropped first.
 const PG_URL = process.env.TEST_DATABASE_URL || '';
 if (PG_URL) {
@@ -531,4 +532,9 @@ test('photo upload: only small real images, served back, usable on a recipe', as
   const rec = await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: up.json.url, imageCredit: 'Me' }));
   assert.equal(rec.json.image, up.json.url);
   assert.equal((await owner.call('POST', '/api/recipes', Object.assign(sample(), { image: '/photos/../../etc/passwd' }))).status, 400);
+});
+
+test('photo generate endpoint requires login and a dish title', async () => {
+  assert.equal((await anon.call('POST', '/api/photos/generate', { title: 'Chana Masala' })).status, 401);
+  assert.equal((await owner.call('POST', '/api/photos/generate', { title: '' })).status, 400);
 });

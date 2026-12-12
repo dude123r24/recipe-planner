@@ -622,15 +622,121 @@ async function generateRecipe(aiCfg, dishName, servings, prefs) {
   return { recipe, via: 'ai' };
 }
 
-/* ---------------- 5. photo search (Wikimedia Commons, free licences) ---------------- */
-async function searchPhotos(q) {
+/* ---------------- 5. dish photo generation (Gemini / OpenAI) & free photo search ---------------- */
+function buildImagePrompt(title, description) {
+  const dish = String(title || '').replace(/["\n\r]+/g, ' ').trim().slice(0, 120);
+  const desc = String(description || '').replace(/["\n\r]+/g, ' ').trim().slice(0, 200);
+  return [
+    'Editorial cookbook food photograph of ' + dish + (desc ? ' (' + desc + ')' : '') + '.',
+    'Natural daylight, warm ceramic bowl or plate on a clean stone or wooden table, shallow depth of field, appetizing realistic home-cooked presentation, landscape framing, no text, no logos, no watermark.',
+  ].join(' ');
+}
+
+async function generateDishImage(aiCfg, title, description) {
+  if (!aiCfg || !aiCfg.apiKey || !title) return null;
+  const prompt = buildImagePrompt(title, description);
+
+  if (aiCfg.provider === 'gemini') {
+    const models = ['gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-2.0-flash-exp-image-generation'];
+    for (const model of models) {
+      try {
+        const res = await safeRequest(
+          'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
+          {
+            method: 'POST',
+            headers: { 'x-goog-api-key': aiCfg.apiKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+            }),
+            timeoutMs: 35000,
+            maxBytes: 12 * 1024 * 1024,
+          }
+        );
+        if (res.status !== 200) continue;
+        const data = JSON.parse(res.text);
+        const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+        const imgPart = parts.find((p) => p && p.inlineData && p.inlineData.data);
+        if (imgPart) {
+          return { buffer: Buffer.from(imgPart.inlineData.data, 'base64'), mimeType: imgPart.inlineData.mimeType || 'image/png' };
+        }
+      } catch (e) { /* try next model */ }
+    }
+    return null;
+  }
+
+  if (aiCfg.provider === 'openai') {
+    for (const model of ['gpt-image-1', 'dall-e-3']) {
+      try {
+        const body = model === 'gpt-image-1'
+          ? { model, prompt, size: '1024x1024', quality: 'medium' }
+          : { model, prompt, size: '1024x1024', response_format: 'b64_json' };
+        const res = await safeRequest('https://api.openai.com/v1/images/generations', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + aiCfg.apiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          timeoutMs: 45000,
+          maxBytes: 12 * 1024 * 1024,
+        });
+        if (res.status !== 200) continue;
+        const data = JSON.parse(res.text);
+        const b64 = (((data.data || [])[0] || {}).b64_json) || '';
+        if (b64) return { buffer: Buffer.from(b64, 'base64'), mimeType: 'image/png' };
+      } catch (e) { /* try next model */ }
+    }
+    return null;
+  }
+
+  return null;
+}
+
+async function searchOpenverse(q) {
+  const cleanQ = String(q || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (cleanQ.length < 2) return [];
+  const u = new URL('https://api.openverse.org/v1/images/');
+  u.searchParams.set('q', cleanQ + ' food');
+  u.searchParams.set('aspect_ratio', 'wide');
+  u.searchParams.set('category', 'photograph');
+  u.searchParams.set('page_size', '10');
+  try {
+    const res = await safeRequest(u.toString(), {
+      headers: { 'User-Agent': 'RecipePlanner/1.0 (self-hosted recipe app)', Accept: 'application/json' },
+      timeoutMs: 8000,
+      maxBytes: 512 * 1024,
+    });
+    if (res.status !== 200) return [];
+    const j = JSON.parse(res.text);
+    const words = cleanQ.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+    const items = (j.results || [])
+      .filter((x) => x && typeof x.url === 'string' && x.url.startsWith('https://') && x.url.length <= 900 && (x.width || 0) >= 500)
+      .map((x) => {
+        const hay = (String(x.title || '') + ' ' + (Array.isArray(x.tags) ? x.tags.map((t) => t.name || '').join(' ') : '')).toLowerCase();
+        const hits = words.filter((w) => hay.includes(w)).length;
+        const creator = clean(x.creator || '').slice(0, 60) || 'Unknown';
+        const lic = x.license ? String(x.license).toUpperCase() : 'CC';
+        return {
+          score: hits * 10 + ((x.width || 0) >= 900 ? 2 : 0),
+          url: x.url,
+          credit: ('Photo: ' + creator + ', ' + lic + ', Openverse').slice(0, 300),
+          creditUrl: x.foreign_landing_url || '',
+          title: clean(x.title || cleanQ).slice(0, 100),
+        };
+      });
+    items.sort((a, b) => b.score - a.score);
+    return items.slice(0, 8).map(({ url, credit, creditUrl, title }) => ({ url, credit, creditUrl, title }));
+  } catch (e) {
+    return [];
+  }
+}
+
+async function searchWikimedia(q) {
   const u = new URL('https://commons.wikimedia.org/w/api.php');
   Object.entries({
-    action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrlimit: '18',
+    action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrlimit: '12',
     gsrsearch: q + ' filetype:bitmap', prop: 'imageinfo', iiprop: 'url|mime|extmetadata', iiurlwidth: '1000',
     iiextmetadatafilter: 'Artist|LicenseShortName',
   }).forEach(([k, v]) => u.searchParams.set(k, v));
-  const res = await safeRequest(u.toString(), { headers: { 'User-Agent': 'RecipePlanner/1.0 (self-hosted recipe app)', Accept: 'application/json' }, timeoutMs: 12000 });
+  const res = await safeRequest(u.toString(), { headers: { 'User-Agent': 'RecipePlanner/1.0 (self-hosted recipe app)', Accept: 'application/json' }, timeoutMs: 10000 });
   if (res.status === 429) throw new ImportError(503, 'Photo search is busy. Try again in a minute.');
   let j;
   try { j = JSON.parse(res.text); } catch (e) { throw new ImportError(502, 'Photo search is not available right now (' + res.status + ')'); }
@@ -647,7 +753,36 @@ async function searchPhotos(q) {
       creditUrl: i.descriptionurl || '',
       title: clean(p.title).replace(/^File:/, '').replace(/\.[a-z]+$/i, ''),
     };
-  }).filter(Boolean).slice(0, 12);
+  }).filter(Boolean).slice(0, 8);
 }
 
-module.exports = { importRecipe, importFromText, generateRecipe, buildDishPrompt, searchPhotos, callAi, PROVIDERS, ImportError, isPublicIp, checkUrl, extractStructured, normalize, pageText, parseYouTubeId, isSocialVideoUrl, absoluteImage };
+async function searchPhotos(q) {
+  const [ov, wm] = await Promise.allSettled([searchOpenverse(q), searchWikimedia(q)]);
+  const out = [];
+  const seen = new Set();
+  for (const r of [ov, wm]) {
+    if (r.status !== 'fulfilled') continue;
+    for (const item of r.value) {
+      if (seen.has(item.url)) continue;
+      seen.add(item.url);
+      out.push(item);
+    }
+  }
+  return out.slice(0, 12);
+}
+
+async function findBestStockPhoto(title) {
+  const ov = await searchOpenverse(title);
+  if (ov.length) return ov[0];
+  try {
+    const wm = await searchWikimedia(title);
+    if (wm.length) return wm[0];
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+module.exports = {
+  importRecipe, importFromText, generateRecipe, buildDishPrompt, buildImagePrompt,
+  generateDishImage, searchPhotos, findBestStockPhoto,
+  callAi, PROVIDERS, ImportError, isPublicIp, checkUrl, extractStructured, normalize, pageText, parseYouTubeId, isSocialVideoUrl, absoluteImage,
+};
