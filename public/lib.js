@@ -146,12 +146,12 @@
 
   /* ---------- shopping list ---------- */
   const AISLE_RULES = [
-    ['Frozen', /\bfrozen\b/],
-    ['Tins, jars & sauces', /coconut milk|curry paste|\bpaste\b|soy sauce|\bsauce\b|ketchup|artichoke|tinned|canned|\bjar(red)?\b|passata|chickpea|\bbeans? \(tin/],
-    ['Herbs & spices', /powder|\bseeds?\b|paprika|garam|turmeric|cumin|saffron|kasuri|cardamom|cinnamon|\bbay\b|\bsalt\b|peppercorn|black pepper|chilli flakes|chili flakes|\bdried\b|oregano|thyme|nutmeg|\bspice/],
-    ['Dairy & chilled', /paneer|tofu|yogh?urt|cream|butter|cheese|\bmilk\b|\begg|halloumi/],
-    ['Fresh produce', /tomato|onion|garlic|ginger|pepper|chill?i|chillies|jalape|carrot|courgette|zucchini|beans|spinach|mushroom|potato|basil|coriander|parsley|mint|\blimes?\b|lemon|mangetout|peas|aubergine|lime leaves|leaves|lettuce|cucumber|radish|avocado|broccoli|cauliflower|spring onion|pak choi/],
-    ['Rice, grains & dry goods', /rice|sugar|stock|\boil\b|cashew|nuts?\b|flour|cornflour|panko|breadcrumbs|lentil|pasta|spaghetti|noodle|wine|vinegar|oats|quinoa|couscous|honey/],
+    ['Frozen', /\bfrozen\b|edamame/],
+    ['Tins, jars & sauces', /coconut milk|curry paste|\bpaste\b|soy sauce|\bsauce\b|ketchup|artichoke|tinned|canned|\bjar(red)?\b|passata|chickpea|black beans|sweetcorn|tahini|capers|tamarind|maple syrup|molasses|\bbeans? \(tin/],
+    ['Herbs & spices', /powder|\bseeds?\b|paprika|garam|turmeric|cumin|saffron|kasuri|cardamom|cinnamon|\bbay\b|\bsalt\b|peppercorn|black pepper|chilli flakes|chili flakes|\bdried\b|oregano|thyme|nutmeg|\bspice|za'atar|sumac/],
+    ['Dairy & chilled', /paneer|tofu|yogh?urt|cream|butter|cheese|\bmilk\b|\begg|halloumi|mozzarella|burrata|feta/],
+    ['Fresh produce', /tomato|onion|garlic|ginger|pepper|chill?i|chillies|jalape|carrot|courgette|zucchini|beans|spinach|mushroom|potato|basil|coriander|parsley|mint|\blimes?\b|lemon|mangetout|peas|aubergine|lime leaves|leaves|lettuce|rocket|arugula|cabbage|beetroot|orange|mango|peach|apple|pomegranate|cucumber|radish|avocado|broccoli|cauliflower|spring onion|pak choi/],
+    ['Rice, grains & dry goods', /rice|sugar|stock|\boil\b|cashew|walnut|peanut|almond|nuts?\b|flour|cornflour|panko|breadcrumbs|sourdough|bread|lentil|pasta|spaghetti|noodle|wine|vinegar|oats|quinoa|couscous|honey/],
   ];
 
   function aisleFor(name) {

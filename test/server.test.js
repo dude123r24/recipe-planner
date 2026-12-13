@@ -114,7 +114,7 @@ test('register the first account: admin, owns all starters, setup code is delete
   assert.match(r.headers.get('set-cookie'), /SameSite=Lax/);
   assert.equal(fs.existsSync(path.join(dataDir, 'setup-code.txt')), false);
   const list = await owner.call('GET', '/api/recipes');
-  assert.equal(list.json.length, 11);
+  assert.equal(list.json.length, 17);
   assert.ok(list.json.every((x) => x.access === 'owner'));
   ownerRecipeId = list.json[0].id;
   // the passwords never leave the server
@@ -357,7 +357,7 @@ test('export only includes your own recipes; import merges into your account', a
   assert.equal(imp.status, 200);
   assert.equal(imp.json.count, 2);
   const rs = await cara.call('POST', '/api/restore-starters', {});
-  assert.equal(rs.json.added, 11);
+  assert.equal(rs.json.added, 17);
   assert.equal((await cara.call('POST', '/api/restore-starters', {})).json.added, 0);
 });
 

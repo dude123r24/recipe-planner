@@ -399,5 +399,194 @@
       { "title": "Slice and plate", "text": "Mound the sticky rice beside the sliced crispy katsu, spoon over generous hot curry sauce, and serve with {i19} and {i20}.", "timerSeconds": 0 }
     ],
     "notes": "Blending the katsu sauce until completely smooth recreates the signature Wagamama velvety texture. For an oven or air-fryer version, spray the panko-coated slices with oil and bake at 200C for 18 minutes, flipping halfway."
+  },
+  {
+    "id": "roasted-cauliflower-chickpea-tahini-salad",
+    "title": "Roasted Cauliflower, Chickpea & Tahini Salad",
+    "description": "Ottolenghi-inspired warm salad with cumin-charred cauliflower, crisp chickpeas, ruby pomegranate, fresh herbs and silky lemon-garlic tahini.",
+    "image": "https://www.ourhappymess.com/wp-content/uploads/2026/05/Cauliflower-Salad-with-Tahini-Dressing-vertical-2.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "salad", "healthy", "middle-eastern"],
+    "ingredients": [
+      { "id": "i1", "name": "cauliflower", "amount": 650, "unit": "g", "prep": "1 medium head, cut into bite-sized florets" },
+      { "id": "i2", "name": "chickpeas", "amount": 400, "unit": "g", "prep": "1 tin, drained and patted bone dry" },
+      { "id": "i3", "name": "olive oil", "amount": 3, "unit": "tbsp", "prep": "for roasting" },
+      { "id": "i4", "name": "ground cumin", "amount": 1.5, "unit": "tsp", "prep": "" },
+      { "id": "i5", "name": "smoked paprika", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i6", "name": "salt", "amount": 1.25, "unit": "tsp", "prep": "divided" },
+      { "id": "i7", "name": "rocket", "amount": 120, "unit": "g", "prep": "or baby spinach" },
+      { "id": "i8", "name": "fresh parsley", "amount": 1, "unit": "handful", "prep": "flat-leaf, roughly chopped" },
+      { "id": "i9", "name": "pomegranate", "amount": 80, "unit": "g", "prep": "seeds" },
+      { "id": "i10", "name": "pine nuts", "amount": 30, "unit": "g", "prep": "toasted" },
+      { "id": "i11", "name": "tahini", "amount": 3, "unit": "tbsp", "prep": "well-stirred" },
+      { "id": "i12", "name": "lemons", "amount": 1, "unit": "", "prep": "juiced" },
+      { "id": "i13", "name": "garlic cloves", "amount": 1, "unit": "", "prep": "finely grated" },
+      { "id": "i14", "name": "maple syrup", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i15", "name": "water", "amount": 45, "unit": "ml", "prep": "ice-cold, to loosen tahini" }
+    ],
+    "steps": [
+      { "title": "Roast cauliflower and chickpeas", "text": "Heat the oven to 220C. Toss {i1} and {i2} on a large baking tray with {i3}, {i4}, {i5} and 1 tsp of {i6}. Roast until deeply caramelised at the edges and the chickpeas are crisp.", "timerSeconds": 1500 },
+      { "title": "Whisk the tahini dressing", "text": "Whisk {i11}, the juice of {i12}, {i13}, {i14} and the remaining salt. Gradually whisk in {i15} one tablespoon at a time until pale, glossy and pourable.", "timerSeconds": 0 },
+      { "title": "Toast the pine nuts", "text": "Dry-toast {i10} in a small pan over medium heat until golden and fragrant. Watch closely so they do not burn.", "timerSeconds": 90 },
+      { "title": "Assemble warm", "text": "Spread {i7} and half the {i8} across a wide platter. Pile on the warm roasted cauliflower and chickpeas, drizzle generously with the tahini dressing, and finish with {i9}, remaining parsley and the toasted pine nuts.", "timerSeconds": 0 }
+    ],
+    "notes": "Drying the chickpeas thoroughly on a clean tea towel before roasting is the secret to crunch. Ice-cold water whips tahini into a lighter, silkier sauce than warm water."
+  },
+  {
+    "id": "crispy-sesame-tofu-edamame-crunch-salad",
+    "title": "Crispy Sesame Tofu & Edamame Crunch Salad",
+    "description": "High-protein East Asian slaw with crisp golden tofu, shelled edamame, red cabbage, carrot ribbons and a punchy toasted sesame-ginger dressing.",
+    "image": "https://urbanfarmie.com/wp-content/uploads/Tofu-Bowl_-16.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "salad", "healthy", "asian"],
+    "ingredients": [
+      { "id": "i1", "name": "extra-firm tofu", "amount": 400, "unit": "g", "prep": "pressed, cut into 2cm cubes" },
+      { "id": "i2", "name": "cornflour", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i3", "name": "oil", "amount": 2, "unit": "tbsp", "prep": "neutral, for crisping tofu" },
+      { "id": "i4", "name": "frozen edamame", "amount": 200, "unit": "g", "prep": "shelled" },
+      { "id": "i5", "name": "red cabbage", "amount": 250, "unit": "g", "prep": "finely shredded" },
+      { "id": "i6", "name": "carrots", "amount": 2, "unit": "", "prep": "julienned or shaved into ribbons" },
+      { "id": "i7", "name": "cucumber", "amount": 0.5, "unit": "", "prep": "halved, deseeded and sliced" },
+      { "id": "i8", "name": "avocado", "amount": 1, "unit": "", "prep": "ripe, sliced" },
+      { "id": "i9", "name": "spring onions", "amount": 4, "unit": "", "prep": "finely sliced" },
+      { "id": "i10", "name": "soy sauce", "amount": 2.5, "unit": "tbsp", "prep": "" },
+      { "id": "i11", "name": "rice vinegar", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i12", "name": "sesame oil", "amount": 1.5, "unit": "tbsp", "prep": "toasted" },
+      { "id": "i13", "name": "fresh ginger", "amount": 1, "unit": "tbsp", "prep": "finely grated" },
+      { "id": "i14", "name": "garlic cloves", "amount": 1, "unit": "", "prep": "grated" },
+      { "id": "i15", "name": "maple syrup", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i16", "name": "limes", "amount": 1, "unit": "", "prep": "juiced" },
+      { "id": "i17", "name": "sesame seeds", "amount": 1.5, "unit": "tbsp", "prep": "toasted" }
+    ],
+    "steps": [
+      { "title": "Crisp the tofu", "text": "Toss {i1} with {i2} and a pinch of salt. Pan-fry in {i3} over medium-high heat, turning occasionally until crisp and golden on all sides.", "timerSeconds": 480 },
+      { "title": "Blanch the edamame", "text": "Cover {i4} with boiling water for 3 minutes, then drain and rinse under cold water so they stay vibrant green and crisp.", "timerSeconds": 180 },
+      { "title": "Shake the dressing", "text": "Whisk together {i10}, {i11}, {i12}, {i13}, {i14}, {i15} and the juice of {i16} until emulsified.", "timerSeconds": 0 },
+      { "title": "Toss and top", "text": "Toss {i5}, {i6}, {i7}, edamame and half the {i9} with two-thirds of the dressing. Divide into bowls, top with {i8}, hot crisp tofu, remaining dressing, remaining spring onions and {i17}.", "timerSeconds": 0 }
+    ],
+    "notes": "Keep the crispy tofu and dressing separate if meal-prepping for lunch so the cabbage stays crunchy and the tofu stays crisp. Add a drizzle of chilli crisp if you like heat."
+  },
+  {
+    "id": "warm-halloumi-roasted-beetroot-orange-salad",
+    "title": "Warm Halloumi, Roasted Beetroot & Orange Salad",
+    "description": "Sweet roasted beetroot, salty golden-seared halloumi, juicy orange segments, peppery rocket and toasted walnuts with pomegranate-balsamic dressing.",
+    "image": "https://loveincorporated.blob.core.windows.net/contentimages/main/20f85068-fd06-49b6-aca1-9d4f6b92c685-roasted-beetroot-salad.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "salad", "healthy", "mediterranean"],
+    "ingredients": [
+      { "id": "i1", "name": "beetroot", "amount": 500, "unit": "g", "prep": "raw, peeled and cut into wedges" },
+      { "id": "i2", "name": "olive oil", "amount": 4, "unit": "tbsp", "prep": "1 tbsp for roasting, 3 tbsp for dressing" },
+      { "id": "i3", "name": "salt", "amount": 0.75, "unit": "tsp", "prep": "" },
+      { "id": "i4", "name": "black pepper", "amount": 0.5, "unit": "tsp", "prep": "freshly cracked" },
+      { "id": "i5", "name": "halloumi", "amount": 250, "unit": "g", "prep": "sliced into 1cm slabs" },
+      { "id": "i6", "name": "oranges", "amount": 2, "unit": "", "prep": "peeled and segmented over a bowl to catch the juice" },
+      { "id": "i7", "name": "rocket", "amount": 120, "unit": "g", "prep": "" },
+      { "id": "i8", "name": "walnuts", "amount": 50, "unit": "g", "prep": "roughly chopped and toasted" },
+      { "id": "i9", "name": "fresh mint", "amount": 1, "unit": "handful", "prep": "leaves torn" },
+      { "id": "i10", "name": "balsamic vinegar", "amount": 2, "unit": "tbsp", "prep": "aged" },
+      { "id": "i11", "name": "pomegranate molasses", "amount": 1, "unit": "tbsp", "prep": "or 1 tsp honey" }
+    ],
+    "steps": [
+      { "title": "Roast the beetroot", "text": "Heat the oven to 200C. Toss {i1} with 1 tbsp of {i2}, {i3} and {i4}. Roast until tender and caramelised at the edges.", "timerSeconds": 2100 },
+      { "title": "Make the citrus dressing", "text": "Whisk the reserved juice from {i6} with {i10}, {i11} and the remaining olive oil until glossy.", "timerSeconds": 0 },
+      { "title": "Sear the halloumi", "text": "Heat a dry non-stick frying pan over medium-high heat. Sear {i5} for 2 minutes per side until deep golden and crisp outside, soft inside.", "timerSeconds": 240 },
+      { "title": "Layer and serve", "text": "Toss {i7} and {i9} with half the dressing on a serving platter. Arrange the warm beetroot, orange segments and hot halloumi on top, scatter with {i8} and finish with the remaining dressing.", "timerSeconds": 0 }
+    ],
+    "notes": "Serve immediately while the halloumi is hot and squeaky-soft. For a faster weeknight version, use vacuum-packed cooked beetroot and roast for just 12 minutes at 220C to concentrate the flavour."
+  },
+  {
+    "id": "thai-green-mango-peanut-salad",
+    "title": "Thai Green Mango & Crispy Peanut Salad",
+    "description": "Electric sweet-sour-spicy Thai salad with julienned firm mango, crisp vegetables, fragrant mint and basil, roasted peanuts and a tangy lime-tamarind dressing.",
+    "image": "https://www.nospoonnecessary.com/wp-content/uploads/2026/07/Mango-Salad-Thailand-Recipe.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "salad", "healthy", "thai"],
+    "ingredients": [
+      { "id": "i1", "name": "firm green mango", "amount": 2, "unit": "", "prep": "peeled and julienned into matchsticks (or 1 mango + 1 crisp green apple)" },
+      { "id": "i2", "name": "carrots", "amount": 2, "unit": "", "prep": "julienned" },
+      { "id": "i3", "name": "red pepper", "amount": 1, "unit": "", "prep": "thinly sliced" },
+      { "id": "i4", "name": "green beans", "amount": 100, "unit": "g", "prep": "trimmed and thinly sliced on the diagonal" },
+      { "id": "i5", "name": "spring onions", "amount": 4, "unit": "", "prep": "thinly sliced" },
+      { "id": "i6", "name": "fresh mint", "amount": 1, "unit": "handful", "prep": "leaves torn" },
+      { "id": "i7", "name": "fresh coriander", "amount": 1, "unit": "handful", "prep": "roughly chopped" },
+      { "id": "i8", "name": "thai basil", "amount": 1, "unit": "handful", "prep": "leaves torn" },
+      { "id": "i9", "name": "roasted peanuts", "amount": 60, "unit": "g", "prep": "coarsely crushed" },
+      { "id": "i10", "name": "limes", "amount": 2, "unit": "", "prep": "juiced" },
+      { "id": "i11", "name": "soy sauce", "amount": 2, "unit": "tbsp", "prep": "light" },
+      { "id": "i12", "name": "tamarind paste", "amount": 1, "unit": "tbsp", "prep": "" },
+      { "id": "i13", "name": "brown sugar", "amount": 1.5, "unit": "tbsp", "prep": "or palm sugar" },
+      { "id": "i14", "name": "garlic cloves", "amount": 2, "unit": "", "prep": "finely minced" },
+      { "id": "i15", "name": "red chillies", "amount": 1, "unit": "", "prep": "finely sliced, adjust to taste" }
+    ],
+    "steps": [
+      { "title": "Dissolve the dressing", "text": "Stir the juice of {i10}, {i11}, {i12}, {i13}, {i14} and {i15} in a bowl until the sugar completely dissolves. Taste: it should punch equally with sour, salty, sweet and heat.", "timerSeconds": 0 },
+      { "title": "Lightly bruise the beans", "text": "Place {i4} in a large bowl and lightly press with the back of a spoon so they absorb the dressing quickly.", "timerSeconds": 0 },
+      { "title": "Toss the salad", "text": "Add {i1}, {i2}, {i3}, {i5}, {i6}, {i7} and {i8}. Pour over the dressing and toss gently so every strand is glossy.", "timerSeconds": 0 },
+      { "title": "Finish with crunch", "text": "Pile high into a serving bowl and scatter over {i9} right at the table so they stay crisp.", "timerSeconds": 0 }
+    ],
+    "notes": "Choose slightly under-ripe, firm mangoes that yield just slightly to pressure so they hold crisp matchstick strips. Swap roasted cashews for peanuts if preferred."
+  },
+  {
+    "id": "tuscan-peach-tomato-burrata-panzanella",
+    "title": "Tuscan Panzanella with Charred Peaches & Mozzarella",
+    "description": "Crisp olive-oil sourdough croutons soaked in salted heirloom tomato juices with sweet charred peaches, creamy mozzarella, capers and sweet basil.",
+    "image": "https://lenaskitchenblog.com/wp-content/uploads/2026/07/Panzanella-Salad_1.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "salad", "italian", "healthy"],
+    "ingredients": [
+      { "id": "i1", "name": "sourdough bread", "amount": 250, "unit": "g", "prep": "day-old, torn into 3cm chunks" },
+      { "id": "i2", "name": "olive oil", "amount": 5, "unit": "tbsp", "prep": "extra virgin, divided" },
+      { "id": "i3", "name": "tomatoes", "amount": 600, "unit": "g", "prep": "ripe heirloom or vine, cut into wedges" },
+      { "id": "i4", "name": "salt", "amount": 1.25, "unit": "tsp", "prep": "flaky sea salt, divided" },
+      { "id": "i5", "name": "peaches", "amount": 2, "unit": "", "prep": "ripe but firm, halved and sliced into wedges" },
+      { "id": "i6", "name": "red onions", "amount": 0.5, "unit": "", "prep": "very thinly sliced" },
+      { "id": "i7", "name": "capers", "amount": 1.5, "unit": "tbsp", "prep": "drained" },
+      { "id": "i8", "name": "red wine vinegar", "amount": 2, "unit": "tbsp", "prep": "" },
+      { "id": "i9", "name": "garlic cloves", "amount": 1, "unit": "", "prep": "finely grated" },
+      { "id": "i10", "name": "mozzarella", "amount": 200, "unit": "g", "prep": "fresh ball or burrata, torn" },
+      { "id": "i11", "name": "fresh basil", "amount": 1, "unit": "handful", "prep": "leaves torn" },
+      { "id": "i12", "name": "black pepper", "amount": 0.5, "unit": "tsp", "prep": "freshly cracked" }
+    ],
+    "steps": [
+      { "title": "Salt the tomatoes", "text": "Place {i3} in a colander set over a bowl. Toss with 0.75 tsp of {i4} and let the sweet tomato juices drip into the bowl below.", "timerSeconds": 600 },
+      { "title": "Crisp the sourdough", "text": "Heat the oven to 190C. Toss {i1} with 2 tbsp of {i2} and a pinch of salt. Bake until deeply golden and crisp so the bread holds its bite in the dressing.", "timerSeconds": 720 },
+      { "title": "Char the peaches", "text": "Heat a ridged griddle or frying pan until smoking hot. Sear {i5} for 1 minute per side until lightly blistered and caramelised.", "timerSeconds": 120 },
+      { "title": "Build the tomato vinaigrette", "text": "Whisk {i8}, {i9}, remaining olive oil, remaining salt and {i12} directly into the collected tomato juices.", "timerSeconds": 0 },
+      { "title": "Toss and rest briefly", "text": "Combine the crisp bread, tomatoes, {i6}, {i7} and vinaigrette. Rest for 5 minutes so the croutons soak up flavour without turning soggy, then fold through the warm peaches, {i10} and {i11}.", "timerSeconds": 300 }
+    ],
+    "notes": "Salting the tomatoes first extracts pure tomato essence for the vinaigrette — never throw that juice away. Out of peach season, swap in roasted courgette or grilled nectarines."
+  },
+  {
+    "id": "spiced-quinoa-sweet-potato-avocado-salad",
+    "title": "Spiced Quinoa, Roasted Sweet Potato & Avocado Salad",
+    "description": "Hearty nutrient-dense bowl of fluffy quinoa, smoky cumin-roasted sweet potato, black beans, sweetcorn, creamy avocado and bright lime-coriander dressing.",
+    "image": "https://www.joyfulhealthyeats.com/wp-content/uploads/2016/10/Easy-Sweet-Potato-Black-Bean-Quinoa-Bowls-with-Crema-web-5.jpg",
+    "servings": 4,
+    "tags": ["vegetarian", "vegan", "salad", "healthy", "mexican"],
+    "ingredients": [
+      { "id": "i1", "name": "quinoa", "amount": 200, "unit": "g", "prep": "rinsed well in a fine sieve" },
+      { "id": "i2", "name": "vegetable stock", "amount": 400, "unit": "ml", "prep": "or water" },
+      { "id": "i3", "name": "sweet potatoes", "amount": 500, "unit": "g", "prep": "peeled and diced into 2cm cubes" },
+      { "id": "i4", "name": "olive oil", "amount": 4, "unit": "tbsp", "prep": "1.5 tbsp for roasting, 2.5 tbsp for dressing" },
+      { "id": "i5", "name": "ground cumin", "amount": 1.5, "unit": "tsp", "prep": "" },
+      { "id": "i6", "name": "smoked paprika", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i7", "name": "salt", "amount": 1.25, "unit": "tsp", "prep": "divided" },
+      { "id": "i8", "name": "black beans", "amount": 400, "unit": "g", "prep": "1 tin, drained and rinsed" },
+      { "id": "i9", "name": "sweetcorn", "amount": 150, "unit": "g", "prep": "tinned or thawed, drained" },
+      { "id": "i10", "name": "red onions", "amount": 0.5, "unit": "", "prep": "finely sliced" },
+      { "id": "i11", "name": "avocado", "amount": 1, "unit": "", "prep": "ripe, sliced" },
+      { "id": "i12", "name": "limes", "amount": 2, "unit": "", "prep": "juiced" },
+      { "id": "i13", "name": "fresh coriander", "amount": 1, "unit": "handful", "prep": "finely chopped" },
+      { "id": "i14", "name": "maple syrup", "amount": 1, "unit": "tsp", "prep": "" },
+      { "id": "i15", "name": "pumpkin seeds", "amount": 40, "unit": "g", "prep": "toasted" }
+    ],
+    "steps": [
+      { "title": "Roast the sweet potato", "text": "Heat the oven to 210C. Toss {i3} with 1.5 tbsp of {i4}, {i5}, {i6} and 0.75 tsp of {i7}. Roast until tender inside and caramelised at the corners.", "timerSeconds": 1320 },
+      { "title": "Simmer the quinoa", "text": "Bring {i1} and {i2} to a boil in a saucepan, reduce to low, cover and simmer until the liquid is absorbed and the grains sprout little spirals. Fluff with a fork.", "timerSeconds": 900 },
+      { "title": "Quick-pickle the red onion", "text": "Toss {i10} with half the juice of {i12} and a pinch of salt while the sweet potato roasts so it turns bright pink and mellow.", "timerSeconds": 0 },
+      { "title": "Whisk the lime dressing", "text": "Whisk the remaining lime juice, remaining olive oil, {i14}, remaining salt and half the {i13}.", "timerSeconds": 0 },
+      { "title": "Build the bowls", "text": "Toss the warm quinoa with {i8}, {i9} and half the dressing. Top with roasted sweet potato, {i11}, the quick-pickled onion, remaining coriander, {i15} and the rest of the dressing.", "timerSeconds": 0 }
+    ],
+    "notes": "Cooking quinoa in vegetable stock instead of plain water seasons every grain from the inside out. Keeps well in the fridge for 3 days — add the avocado and pumpkin seeds just before eating."
   }
 ]
