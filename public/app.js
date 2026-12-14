@@ -151,7 +151,7 @@
     recipes: [],
     plan: { items: [], checked: {}, extras: [] },
     search: '',
-    tag: '',
+    tags: [],
     scope: 'all',
     loaded: false,
     user: null,
@@ -159,7 +159,7 @@
   };
 
   function resetClientState() {
-    state.recipes = []; state.plan = { items: [], checked: {}, extras: [] }; state.search = ''; state.tag = ''; state.scope = 'all';
+    state.recipes = []; state.plan = { items: [], checked: {}, extras: [] }; state.search = ''; state.tags = []; state.scope = 'all';
     state.loaded = false; state.user = null;
     try { localStorage.removeItem('rp-cook'); } catch (e) { /* ignore */ }
     updateBadge();
@@ -330,19 +330,30 @@
       'aria-label': 'Search recipes',
       oninput: (e) => { state.search = e.target.value; renderList(); },
     });
-    const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by tag' });
+    const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by tags (select one or more)' });
     const list = h('div');
 
     function renderChips() {
       chips.textContent = '';
-      const tags = Array.from(new Set(state.recipes.flatMap((r) => r.tags || []))).sort();
-      if (!tags.length) return;
-      const mk = (label, val) => h('button', {
-        class: 'chip' + (state.tag === val ? ' on' : ''), type: 'button', 'aria-pressed': String(state.tag === val),
-        onclick: () => { state.tag = val; renderChips(); renderList(); },
-      }, label);
-      chips.appendChild(mk('All', ''));
-      tags.forEach((t) => chips.appendChild(mk(t, t)));
+      const allTags = Array.from(new Set(state.recipes.flatMap((r) => r.tags || []))).sort();
+      if (!allTags.length) return;
+      state.tags = state.tags.filter((t) => allTags.includes(t));
+      const allOn = state.tags.length === 0;
+      chips.appendChild(h('button', {
+        class: 'chip' + (allOn ? ' on' : ''), type: 'button', 'aria-pressed': String(allOn),
+        onclick: () => { state.tags = []; renderChips(); renderList(); },
+      }, 'All'));
+      allTags.forEach((t) => {
+        const on = state.tags.includes(t);
+        chips.appendChild(h('button', {
+          class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
+          onclick: () => {
+            state.tags = on ? state.tags.filter((x) => x !== t) : state.tags.concat(t);
+            renderChips();
+            renderList();
+          },
+        }, t));
+      });
     }
 
     const scopes = h('div', { class: 'chips', role: 'group', 'aria-label': 'Whose recipes' });
@@ -360,7 +371,7 @@
       if (hiding() && myHits(r).length) return false;
       if (state.scope === 'mine' && r.access !== 'owner') return false;
       if (state.scope === 'shared' && r.access === 'owner') return false;
-      if (state.tag && !(r.tags || []).includes(state.tag)) return false;
+      if (state.tags.length && !state.tags.every((t) => (r.tags || []).includes(t))) return false;
       const q = state.search.trim().toLowerCase();
       if (!q) return true;
       const hay = [r.title, r.description, (r.tags || []).join(' '), (r.ingredients || []).map((i) => i.name).join(' ')]
@@ -386,9 +397,13 @@
             state.showAllergenRecipes ? 'Hide them' : 'Show them')));
       }
       if (!items.length) {
+        const hasFilters = state.tags.length > 0 || state.search.trim().length > 0;
         list.appendChild(h('div', { class: 'empty' },
           emptyIcon('chef-hat'),
-          h('p', null, state.recipes.length ? 'No recipes match your search.' : 'No recipes yet. Tap New to add your first one, or start with some ready-made ones.'),
+          h('p', null, state.recipes.length
+            ? (state.tags.length > 1 ? 'No recipes match all selected tags (' + state.tags.join(' + ') + ').' : 'No recipes match your search.')
+            : 'No recipes yet. Tap New to add your first one, or start with some ready-made ones.'),
+          hasFilters ? h('button', { class: 'btn', type: 'button', onclick: () => { state.tags = []; state.search = ''; search.value = ''; renderChips(); renderList(); } }, 'Clear filters') : null,
           state.recipes.length ? null : h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await addSampleRecipes()) render(); } }, 'Add sample recipes')));
         return;
       }
